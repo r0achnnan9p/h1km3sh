@@ -561,9 +561,71 @@ function updatePreviewPlaceholder(title, help) {
   const placeholder = $('player-placeholder');
   const text = String(title);
   const placeholderState = text.includes('失败') ? 'error' : text.startsWith('正在') ? 'loading' : (text.includes('没有') || text.includes('尚未')) ? 'empty' : 'ready';
+  const previous = placeholder?.dataset?.state;
   if (placeholder?.dataset) placeholder.dataset.state = placeholderState;
+  if (previous && previous !== placeholderState && placeholder.classList?.remove) {
+    placeholder.classList.remove('state-settle');
+    void placeholder.offsetWidth;
+    placeholder.classList.add('state-settle');
+  }
+  if (typeof syncReplayWorkbench === 'function') syncReplayWorkbench();
+}
+function replayWorkbenchMode({ playable = false, querying = false, previous = 'idle' } = {}) {
+  if (playable) return 'ready';
+  if (querying && previous === 'ready') return 'ready';
+  return 'idle';
+}
+function replayEmptyActionMode({ editor = 'idle', placeholderState = 'empty', placeholderHidden = false, retryVisible = false, hasSelection = false, channelPending = false } = {}) {
+  if (editor === 'ready' || placeholderHidden || placeholderState === 'loading' || placeholderState === 'ready') return '';
+  if (placeholderState === 'error' || retryVisible) return 'retry';
+  if (!hasSelection) return channelPending ? '' : 'settings';
+  return 'date';
 }
 function segmentBounds(segment) { const start = Date.parse(segment.start); return { start, end: start + Number(segment.duration) * 1000 }; }
+function syncReplayWorkbench() {
+  const view = $('view-replay');
+  if (!view?.dataset) return;
+  const video = $('replay-player');
+  const placeholder = $('player-placeholder');
+  const previous = view.dataset.editor === 'ready' ? 'ready' : 'idle';
+  const next = replayWorkbenchMode({
+    playable: Boolean(state.segments?.length) || video?.hidden === false,
+    querying: placeholder?.dataset?.state === 'loading',
+    previous,
+  });
+  if (view.dataset.editor !== next) {
+    view.dataset.editor = next;
+    if (next === 'ready' && view.classList?.remove) {
+      view.classList.remove('editor-reveal');
+      void view.offsetWidth;
+      view.classList.add('editor-reveal');
+    } else view.classList?.remove?.('editor-reveal');
+  }
+  const button = $('replay-empty-action');
+  if (!button?.dataset) return;
+  const retry = $('retry-recordings');
+  const action = replayEmptyActionMode({
+    editor: next,
+    placeholderState: placeholder?.dataset?.state || '',
+    placeholderHidden: Boolean(placeholder?.hidden),
+    retryVisible: Boolean(retry && retry.hidden === false),
+    hasSelection: hasPlaybackSelection(),
+    channelPending: state.playbackSource === 'dvr' && Boolean($('dvr-select')?.value) && Boolean($('dvr-channel')?.disabled),
+  });
+  if (!action) { button.hidden = true; button.dataset.action = ''; return; }
+  const labels = {
+    settings: ['打开设置', '打开设置，检查录像来源'],
+    date: ['选择其他日期', '选择其他日期'],
+    retry: ['重试载入录像', '重试载入录像'],
+  };
+  const [label, aria] = labels[action];
+  if (button.dataset.action !== action || button.textContent !== label) {
+    button.dataset.action = action;
+    button.textContent = label;
+    button.setAttribute('aria-label', aria);
+  }
+  button.hidden = false;
+}
 function timelineWindow() {
   const day = dateStart(state.date), span = (state.timelineSpanSeconds || 86400) * 1000;
   if (span === 86_400_000) return { start: day, end: day + span, span };
@@ -702,6 +764,7 @@ function renderTimeline() {
   $('segment-caption').textContent = state.segments.length
     ? `${state.segments.length} 段 · ${sourceLabel} · ${state.date}`
     : `无录像 · ${sourceLabel} · ${state.date}`;
+  if (typeof syncReplayWorkbench === 'function') syncReplayWorkbench();
 }
 async function loadSegments({ preserveRange = false, keepLive = false } = {}) {
   if (!state.date || (state.playbackSource !== 'dvr' && !state.selectedCamera)) return;
@@ -714,12 +777,13 @@ async function loadSegments({ preserveRange = false, keepLive = false } = {}) {
   $('retry-recordings').hidden = true;
   const requestId = ++state.segmentRequestId;
   const preferredCursor = preserveRange ? state.inMs ?? state.cursorMs : null;
+  // Mark the query before clearing footage so an existing workbench stays up until the day is known to be empty.
+  updatePreviewPlaceholder('正在查询录像', '正在读取所选日期的录像时段');
   if (!(keepLive && state.previewMode === 'live')) clearReplay();
   state.segments = []; state.cursorMs = null; state.timelineStartMs = dateStart(state.date);
   if (!preserveRange) clearMarkedRange();
   renderTimeline();
   $('timeline').querySelector('.timeline-empty').textContent = '正在读取录像区段…'; $('timeline').querySelector('.timeline-empty').hidden = false;
-  updatePreviewPlaceholder('正在查询录像', '正在读取所选日期的录像时段');
   const query = new URLSearchParams({ date: state.date });
   const path = state.playbackSource === 'dvr'
     ? `/console/api/dvrs/${encodeURIComponent($('dvr-select').value)}/segments?${new URLSearchParams({ date: state.date, channel: $('dvr-channel').value })}`
@@ -756,7 +820,7 @@ function updateCursor() {
     const start = span === 86_400_000 ? dateStart(state.date) : clampTimelineCenter(state.cursorMs) - span / 2;
     if (state.timelineStartMs !== start) { state.timelineStartMs = start; renderTimeline(); return; }
   }
-  $('mark-in').disabled = $('mark-out').disabled = state.cursorMs === null || state.previewMode === 'live' || state.playBounds?.sdkTimingUnknown === true;
+  $('mark-in').disabled = $('mark-out').disabled = !state.segments.length || state.cursorMs === null || state.previewMode === 'live' || state.playBounds?.sdkTimingUnknown === true;
   const markHint = state.previewMode === 'live' ? '直播不能标记录像入出点' : state.playBounds?.sdkTimingUnknown ? 'SDK 无法按当前帧标记，请手填导出时间' : '';
   $('mark-in').title = markHint || '以当前播放位置设置入点'; $('mark-out').title = markHint || '以当前播放位置设置出点';
   syncPlaybackStatus();
@@ -818,15 +882,16 @@ function updateSelection() {
   exportButton.disabled = !valid || !hasPlaybackSelection() || state.busy;
   const cancel = $('cancel-export'); if (cancel) cancel.hidden = !state.busy;
   // Kept inside this function so sliced console tests can run it without the module graph.
-  function replaySelectionCue({ needsChannel = false, inMs = null, outMs = null } = {}) {
+  function replaySelectionCue({ needsChannel = false, canMark = true, inMs = null, outMs = null } = {}) {
     if (needsChannel) return { text: '先选择录像机和通道。', tone: '' };
+    if (!canMark) return { text: '', tone: '' };
     if (inMs === null && outMs === null) return { text: '先标记入点，再标记出点。', tone: '' };
     if (inMs === null) return { text: '再标记入点即可导出。', tone: '' };
     if (outMs === null) return { text: '再标记出点即可导出。', tone: '' };
     if (!(outMs > inMs)) return { text: '出点需要晚于入点。', tone: 'warning' };
     return { text: '', tone: 'ready' };
   }
-  const cue = replaySelectionCue({ needsChannel: state.playbackSource === 'dvr' && !hasPlaybackSelection(), inMs, outMs });
+  const cue = replaySelectionCue({ needsChannel: state.playbackSource === 'dvr' && !hasPlaybackSelection(), canMark: (state.segments?.length ?? 0) > 0 && state.previewMode !== 'live' && state.playBounds?.sdkTimingUnknown !== true, inMs, outMs });
   exportButton.title = cue.tone === 'ready' ? '导出当前入点到出点' : cue.text;
   selectionHelp.classList.toggle('warning', cue.tone === 'warning');
   selectionHelp.textContent = cue.text;
@@ -857,8 +922,8 @@ function clearReplay() {
   video.onerror = null;
   video.muted = true;
   video.pause(); video.srcObject = null; video.removeAttribute('src'); video.load(); video.hidden = true;
-  syncReplayToggle();
   $('player-placeholder').hidden = false;
+  syncReplayToggle();
 }
 function stopHlsPreview() {
   state.sdkPreparationController?.abort(); state.sdkPreparationController = null;
@@ -916,6 +981,7 @@ function syncReplayToggle() {
   const transport = $('transport-toggle');
   setButtonIcon(transport, isPlaying ? 'pause' : 'play', playbackLabel); transport.disabled = !visible && !state.segments.length; transport.setAttribute('aria-pressed', String(isPlaying));
   syncReplayMute(); syncPlaybackStatus();
+  if (typeof syncReplayWorkbench === 'function') syncReplayWorkbench();
 }
 function syncReplayMute() {
   const video = $('replay-player'), button = $('playback-mute');
@@ -1186,7 +1252,11 @@ function continueReplay() {
   if (next <= bounds.start || next >= bounds.end) return;
   playAt(next).catch(error => setPlaybackNotice(error.message, true));
 }
-function setPlaybackNotice(value, error = false) { $('playback-notice').textContent = value; $('playback-notice').classList.toggle('error', error); }
+function setPlaybackNotice(value, error = false) {
+  const notice = $('playback-notice');
+  if (notice) { notice.textContent = value; notice.classList?.toggle('error', error); }
+  if (typeof syncReplayWorkbench === 'function') syncReplayWorkbench();
+}
 async function toggleReplayPlayback() {
   if (state.previewMode === 'last-frame') { state.previewMode = 'replay'; state.lastFramePending = null; }
   const video = $('replay-player');
@@ -1554,6 +1624,7 @@ const replayStepKeys = bindKeyRepeat(document, {
     const target = event.target;
     if (target?.isContentEditable || target?.matches?.('input, textarea, select')) return false;
     if (event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return false;
+    if ($('view-replay')?.dataset?.editor === 'idle') return false;
     return document.body.dataset.view === 'replay';
   },
   canContinue: () => !activeDialog?.open && document.body.dataset.view === 'replay',
@@ -1572,11 +1643,13 @@ document.addEventListener('keydown', event => {
     event.preventDefault(); if (!event.repeat) $('output-search').focus(); return;
   }
   if (document.body.dataset.view !== 'replay') return;
+  const editorIdle = $('view-replay')?.dataset?.editor === 'idle';
   const playback = event.code === 'Space' && !$('replay-player').hidden;
   const shortcuts = { KeyI: 'mark-in', KeyO: 'mark-out', KeyF: 'replay-fullscreen', KeyM: 'playback-mute', Escape: 'clear-marks' };
   const button = shortcuts[event.code];
   const span = { Digit1: 86400, Digit2: 3600, Digit3: 300, Digit4: 30 }[event.code];
   if (!playback && !button && !span) return;
+  if (editorIdle && (span || button === 'mark-in' || button === 'mark-out' || button === 'clear-marks' || button === 'replay-fullscreen' || button === 'playback-mute')) return;
   // One physical press produces one action; focused timeline handlers take precedence.
   event.preventDefault(); if (event.repeat) return;
   if (playback) toggleReplayPlayback();
@@ -2945,6 +3018,12 @@ function setupTouchControls() {
     reloadApplication(event);
   }));
   $('playback-context').addEventListener('click', openPlaybackDate);
+  $('replay-empty-action')?.addEventListener('click', () => {
+    const action = $('replay-empty-action').dataset.action;
+    if (action === 'settings') navigate('settings');
+    else if (action === 'date') openPlaybackDate();
+    else if (action === 'retry') $('retry-recordings').click();
+  });
   $('quick-source-select').addEventListener('change', changeQuickPlaybackSource);
   $('quick-source-select').addEventListener('focus', refreshPlaybackChoices);
   $('quick-camera-select').addEventListener('change', () => {
