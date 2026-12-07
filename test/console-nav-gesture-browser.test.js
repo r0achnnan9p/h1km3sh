@@ -1287,3 +1287,77 @@ test('portrait immersion morphs both edges and keeps the picture contained', { s
   })()`);
   for (const [name, color] of Object.entries(solid)) assert.equal(color.startsWith('rgb('), true, name + ' ' + color);
 });
+
+test('无录像日保留可点的回到直播，直播失败且没有帧时不展开剪辑台', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {
+  const res = createResources();
+  t.after(() => res.closeAll());
+  const server = await startFixture(res);
+  const b = await launch(res);
+  await b.send('Page.enable');
+  await b.send('Runtime.enable');
+  const probe = () => b.evaluate(`(() => {
+    const box = id => {
+      const el = document.getElementById(id);
+      if (!el) return null;
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return { display: style.display, hidden: el.hidden, disabled: el.disabled, w: rect.width, h: rect.height, top: rect.top, bottom: rect.bottom, pressed: el.getAttribute('aria-pressed') };
+    };
+    const video = document.getElementById('replay-player');
+    return {
+      editor: document.getElementById('view-replay')?.dataset.editor,
+      title: document.getElementById('preview-state-title')?.textContent,
+      action: document.getElementById('replay-empty-action')?.textContent,
+      actionHidden: document.getElementById('replay-empty-action')?.hidden,
+      notice: document.getElementById('playback-notice')?.textContent || '',
+      live: box('go-live'),
+      skip: box('skip-back'),
+      selection: box('replay-selection-editor'),
+      readyState: video?.readyState ?? -1,
+      videoHidden: video?.hidden,
+      height: innerHeight,
+    };
+  })()`);
+  async function waitFor(label, predicate) {
+    let last = null;
+    for (let i = 0; i < 40; i++) {
+      last = await probe();
+      if (predicate(last)) return last;
+      await sleep(150);
+    }
+    assert.fail(`${label} ${JSON.stringify(last)}`);
+  }
+  for (const [width, height] of [[1280, 800], [390, 844]]) {
+    await b.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 800 });
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?fixture=recordings-empty#replay` });
+    const idle = await waitFor(`${width} 无录像日`, state => state.title === '这一天没有录像' && state.editor === 'idle' && state.live && !state.live.hidden && !state.live.disabled);
+    assert.equal(idle.selection.display, 'none', `${width} 剪辑区应收起`);
+    assert.ok(idle.skip.display === 'none' || idle.skip.w === 0, `${width} 传输跳转应收起 ${JSON.stringify(idle.skip)}`);
+    assert.notEqual(idle.live.display, 'none', `${width} 回到直播应可见`);
+    assert.ok(idle.live.h >= 44 && idle.live.w >= 44, `${width} 回到直播触控尺寸 ${JSON.stringify(idle.live)}`);
+    assert.ok(idle.live.top >= 0 && idle.live.bottom <= height - 48, `${width} 回到直播应在底栏之上 ${JSON.stringify(idle.live)}`);
+    assert.equal(idle.action, '选择其他日期');
+    assert.equal(idle.actionHidden, false);
+    await b.evaluate(`document.getElementById('go-live').click()`);
+    const started = await waitFor(`${width} 回到直播`, state => /直播/.test(state.notice) || state.live?.pressed === 'true');
+    assert.equal(started.selection.display, 'none', `${width} 未出帧时不应展开剪辑台`);
+    await b.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?fixture=recordings-empty#replay` });
+    await waitFor(`${width} 重新进入无录像日`, state => state.title === '这一天没有录像' && state.editor === 'idle');
+    await b.evaluate(`(() => {
+      const select = document.getElementById('quick-source-select');
+      const option = [...select.options].find(item => item.value.startsWith('dvr:'));
+      if (!option) throw new Error('缺少海康录像机');
+      select.value = option.value;
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    })()`);
+    const failed = await waitFor(`${width} 直播失败`, state => state.notice.includes('实时预览失败') && state.editor === 'idle' && state.readyState === 0);
+    assert.equal(failed.selection.display, 'none', `${width} 失败后剪辑区仍应收起`);
+    assert.ok(failed.skip.display === 'none' || failed.skip.w === 0, `${width} 失败后传输跳转仍应收起`);
+    assert.equal(failed.videoHidden, true);
+    assert.equal(failed.action, '选择其他日期');
+    assert.equal(failed.actionHidden, false);
+    assert.equal(failed.live.hidden, false);
+    assert.equal(failed.live.disabled, false);
+    assert.notEqual(failed.live.display, 'none');
+  }
+});

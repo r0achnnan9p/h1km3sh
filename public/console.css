@@ -1371,6 +1371,7 @@ body.precision-layout[data-view='replay'] .connection-banner { flex:none; margin
   display: flex; align-items: center; gap: var(--space-2); width: auto; height: auto; max-width: calc(100% - 32px);
   padding: var(--space-1) var(--space-3); border:1px solid var(--line); border-radius: var(--radius-pill);
   background: var(--bg); color: var(--text); font-size: 12px;
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease);
 }
 .precision-layout #view-replay .video-status[data-state='live'] { color: var(--green); }
 .precision-layout #view-replay .video-status[data-state='error'] { color: var(--coral); }
@@ -1740,6 +1741,33 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
   }
   .precision-layout #view-replay.focus-replay .timeline-section { padding-top: 4px; }
 }
+/* Empty replay keeps source and date, and puts the next action in the stage. The edit dock returns only when there is footage or a visible picture. */
+.precision-layout #view-replay.focus-replay .playback-quick-controls select,
+.precision-layout #view-replay.focus-replay .replay-date-controls > button {
+  transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.precision-layout #replay-empty-action {
+  pointer-events: auto; min-height: var(--control); margin-top: var(--space-4);
+  padding-inline: var(--space-5); border: 0; border-radius: var(--radius-pill); color: var(--on-cta); background: var(--cta);
+}
+#replay-empty-action:not([hidden]) { animation: motion-enter var(--dur) var(--ease) backwards; }
+.player-placeholder.state-settle :is(#preview-state-title, #preview-state-help) { animation: motion-fade var(--dur-fast) var(--ease) backwards; }
+.precision-layout #view-replay.focus-replay.editor-reveal[data-editor='ready'] .replay-control-panel { animation: motion-sheet-enter var(--dur) var(--ease) backwards; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] :is(.legacy-timeline-metadata, .precision-track-host, .time-labels, .timeline-window-switch, .replay-selection-editor, #retry-recordings) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar {
+  display: flex; grid-column: 1 / -1; justify-content: flex-start; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent;
+}
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar > :not(.replay-media-tools),
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-media-tools > :not(#go-live) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-media-tools { margin-left: 0; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar:not(:has(#go-live:not([hidden]):not(:disabled))) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .timeline-section { display: block; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-control-panel {
+  margin-top: 0; padding: 0; gap: var(--space-2); border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  -webkit-backdrop-filter: none; backdrop-filter: none; position: static; max-height: none; transform: none; opacity: 1; pointer-events: auto;
+}
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .notice-line { margin: var(--space-2) 0 0; font-size: 13px; line-height: 1.6; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-control-panel:not(:has(#playback-notice:not(:empty))):not(:has(#go-live:not([hidden]):not(:disabled))) { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .precision-layout .side-nav.sliding-nav::before,
   .precision-layout #view-replay.focus-replay .timeline-window-switch::before,
@@ -1759,6 +1787,9 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
   .cover-dropzone.drag-over,
   .output-poster:hover svg { transform: none; }
   .playback-tap-hud.active { animation: motion-tap-hud-reduced var(--dur-slow) var(--ease) forwards; }
+  .precision-layout #view-replay.focus-replay.editor-reveal .replay-control-panel,
+  #replay-empty-action,
+  .player-placeholder.state-settle :is(#preview-state-title, #preview-state-help) { animation: none; transform: none; }
 }
 @media (min-width: 1024px) and (prefers-reduced-transparency: reduce) {
   .precision-layout .side-nav { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }

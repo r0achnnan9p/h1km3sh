@@ -13,6 +13,9 @@ test('选段提示只在还不能导出时出现，并区分缺哪一端', () =>
   const cue = (input) => context.replaySelectionCue(input);
   const expectCue = (input, text, tone) => { const got = cue(input); assert.equal(got.text, text); assert.equal(got.tone, tone); };
   expectCue({}, '先标记入点，再标记出点。', '');
+  expectCue({ canMark: false }, '', '');
+  expectCue({ canMark: false, inMs: 1_000 }, '', '');
+  expectCue({ needsChannel: true, canMark: false }, '先选择录像机和通道。', '');
   expectCue({ needsChannel: true, inMs: 1, outMs: 2 }, '先选择录像机和通道。', '');
   expectCue({ outMs: 2_000 }, '再标记入点即可导出。', '');
   expectCue({ inMs: 1_000 }, '再标记出点即可导出。', '');
@@ -32,6 +35,36 @@ test('画面占位状态沿用现有标题，不另造一套文案', () => {
   assert.equal(paint('这一天没有录像'), 'empty');
   assert.equal(paint('尚未发现镜头'), 'empty');
   assert.equal(paint('录像已就绪'), 'ready');
+});
+
+test('回放工作台只在有片可看时展开，空态给出下一步', () => {
+  const modeBody = script.slice(script.indexOf('function replayWorkbenchMode('), script.indexOf('function replayEmptyActionMode('));
+  const actionBody = script.slice(script.indexOf('function replayEmptyActionMode('), script.indexOf('function segmentBounds('));
+  const context = {};
+  vm.runInContext(`${modeBody}\n${actionBody}\nglobalThis.replayWorkbenchMode = replayWorkbenchMode;\nglobalThis.replayEmptyActionMode = replayEmptyActionMode;\nglobalThis.replayHasPicture = replayHasPicture;`, vm.createContext(context));
+  const mode = input => context.replayWorkbenchMode(input);
+  const action = input => context.replayEmptyActionMode(input);
+  assert.equal(mode({}), 'idle');
+  assert.equal(mode({ playable: true }), 'ready');
+  assert.equal(mode({ querying: true, previous: 'idle' }), 'idle');
+  assert.equal(mode({ querying: true, previous: 'ready' }), 'ready');
+  assert.equal(action({ editor: 'ready', hasSelection: true }), '');
+  assert.equal(action({ editor: 'idle', placeholderState: 'loading', hasSelection: true }), '');
+  assert.equal(action({ editor: 'idle', placeholderState: 'empty', hasSelection: false }), 'settings');
+  assert.equal(action({ editor: 'idle', placeholderState: 'empty', hasSelection: false, channelPending: true }), '');
+  assert.equal(action({ editor: 'idle', placeholderState: 'empty', hasSelection: true }), 'date');
+  assert.equal(action({ editor: 'idle', placeholderState: 'error', hasSelection: true }), 'retry');
+  assert.equal(action({ editor: 'idle', placeholderState: 'empty', hasSelection: true, retryVisible: true }), 'retry');
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 2 }), true);
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 0 }), false);
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 4, previewFailed: true }), false);
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 4, error: {} }), false);
+  assert.equal(context.replayHasPicture({ hidden: true, readyState: 4 }), false);
+  assert.match(css, /\[data-editor='idle'\] :is\(\.legacy-timeline-metadata/);
+  assert.match(css, /#go-live:not\(\[hidden\]\):not\(:disabled\)/);
+  assert.match(css, /#replay-empty-action:not\(\[hidden\]\) \{ animation: motion-enter/);
+  assert.match(css, /editor-reveal\[data-editor='ready'\] \.replay-control-panel \{ animation: motion-sheet-enter/);
+  assert.match(script, /dataset\?\.editor === 'idle'/);
 });
 
 test('浮在画面上的回放控制使用遮罩且不模糊，日期弹层让出安全区', () => {
