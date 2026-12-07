@@ -581,6 +581,9 @@ function replayEmptyActionMode({ editor = 'idle', placeholderState = 'empty', pl
   if (!hasSelection) return channelPending ? '' : 'settings';
   return 'date';
 }
+function replayHasPicture({ hidden = true, readyState = 0, error = null, ended = false, previewFailed = false } = {}) {
+  return hidden === false && !error && ended !== true && previewFailed !== true && Number(readyState) >= 2;
+}
 function segmentBounds(segment) { const start = Date.parse(segment.start); return { start, end: start + Number(segment.duration) * 1000 }; }
 function syncReplayWorkbench() {
   const view = $('view-replay');
@@ -588,8 +591,15 @@ function syncReplayWorkbench() {
   const video = $('replay-player');
   const placeholder = $('player-placeholder');
   const previous = view.dataset.editor === 'ready' ? 'ready' : 'idle';
+  const picture = replayHasPicture({
+    hidden: video?.hidden !== false,
+    readyState: video?.readyState || 0,
+    error: video?.error || null,
+    ended: video?.ended === true,
+    previewFailed: state.previewFailed === true,
+  });
   const next = replayWorkbenchMode({
-    playable: Boolean(state.segments?.length) || video?.hidden === false,
+    playable: Boolean(state.segments?.length) || picture,
     querying: placeholder?.dataset?.state === 'loading',
     previous,
   });
@@ -963,6 +973,14 @@ function syncPlaybackStatus() {
     status.hidden = video.hidden; status.title = label.title;
     status.dataset.state = failed ? 'error' : video.ended ? 'ended' : state.playbackWaiting || video.readyState < 2 || video.currentSrc !== video.src ? 'waiting' : video.paused ? 'paused' : live ? 'live' : 'replay';
   }
+  if (typeof syncReplayWorkbench === 'function') syncReplayWorkbench();
+}
+function restoreEmptyStageAfterFailedPicture() {
+  const video = $('replay-player');
+  if (!video || (state.segments?.length ?? 0) > 0 || (video.readyState >= 2 && !video.error && !video.ended)) return;
+  video.hidden = true;
+  const placeholder = $('player-placeholder');
+  if (placeholder) placeholder.hidden = false;
 }
 function syncReplayToggle() {
   const video = $('replay-player'), button = $('playback-toggle');
@@ -1100,7 +1118,7 @@ function loadPlaybackFormat(requestId, start, duration) {
   if (requestId !== state.playRequestId) return;
   const format = state.playbackFormats.shift();
   if (!format) {
-    state.previewFailed = true; syncReplayToggle();
+    state.previewFailed = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
     setPlaybackNotice(state.playbackSource === 'dvr'
       ? state.previewMode === 'live' ? '实时预览失败，请检查设备连接或视频解码。' : '未能读取或解码 DVR 录像，请检查所选通道、录像时段和设备连接。'
       : 'MP4 与分片 MP4 都无法播放；可能是当前 Safari 设备不支持这段录像的编码或分辨率。', true);
@@ -1226,7 +1244,7 @@ function handlePlaybackError() {
     loadPlaybackFormat(state.playRequestId, bounds.start, bounds.duration);
     return;
   }
-  state.previewFailed = true; syncReplayToggle();
+  state.previewFailed = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
   setPlaybackNotice(state.playbackSource === 'dvr'
     ? state.previewMode === 'live' ? '实时预览失败，请检查设备连接或视频解码。' : '未能读取或解码 DVR 录像，请检查所选通道、录像时段和设备连接。'
     : 'MP4 与分片 MP4 都无法播放；可能是当前 Safari 设备不支持这段录像的编码或分辨率。', true);

@@ -1753,14 +1753,21 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 #replay-empty-action:not([hidden]) { animation: motion-enter var(--dur) var(--ease) backwards; }
 .player-placeholder.state-settle :is(#preview-state-title, #preview-state-help) { animation: motion-fade var(--dur-fast) var(--ease) backwards; }
 .precision-layout #view-replay.focus-replay.editor-reveal[data-editor='ready'] .replay-control-panel { animation: motion-sheet-enter var(--dur) var(--ease) backwards; }
-.precision-layout #view-replay.focus-replay[data-editor='idle'] :is(.replay-toolbar, .legacy-timeline-metadata, .precision-track-host, .time-labels, .timeline-window-switch, .replay-selection-editor, #retry-recordings) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] :is(.legacy-timeline-metadata, .precision-track-host, .time-labels, .timeline-window-switch, .replay-selection-editor, #retry-recordings) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar {
+  display: flex; grid-column: 1 / -1; justify-content: flex-start; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent;
+}
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar > :not(.replay-media-tools),
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-media-tools > :not(#go-live) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-media-tools { margin-left: 0; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar:not(:has(#go-live:not([hidden]):not(:disabled))) { display: none; }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .timeline-section { display: block; }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-control-panel {
   margin-top: 0; padding: 0; gap: var(--space-2); border: 0; border-radius: 0; background: transparent; box-shadow: none;
   -webkit-backdrop-filter: none; backdrop-filter: none; position: static; max-height: none; transform: none; opacity: 1; pointer-events: auto;
 }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .notice-line { margin: var(--space-2) 0 0; font-size: 13px; line-height: 1.6; }
-.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-control-panel:not(:has(#playback-notice:not(:empty))) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-control-panel:not(:has(#playback-notice:not(:empty))):not(:has(#go-live:not([hidden]):not(:disabled))) { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .precision-layout .side-nav.sliding-nav::before,
   .precision-layout #view-replay.focus-replay .timeline-window-switch::before,

@@ -41,7 +41,7 @@ test('回放工作台只在有片可看时展开，空态给出下一步', () =>
   const modeBody = script.slice(script.indexOf('function replayWorkbenchMode('), script.indexOf('function replayEmptyActionMode('));
   const actionBody = script.slice(script.indexOf('function replayEmptyActionMode('), script.indexOf('function segmentBounds('));
   const context = {};
-  vm.runInContext(`${modeBody}\n${actionBody}\nglobalThis.replayWorkbenchMode = replayWorkbenchMode;\nglobalThis.replayEmptyActionMode = replayEmptyActionMode;`, vm.createContext(context));
+  vm.runInContext(`${modeBody}\n${actionBody}\nglobalThis.replayWorkbenchMode = replayWorkbenchMode;\nglobalThis.replayEmptyActionMode = replayEmptyActionMode;\nglobalThis.replayHasPicture = replayHasPicture;`, vm.createContext(context));
   const mode = input => context.replayWorkbenchMode(input);
   const action = input => context.replayEmptyActionMode(input);
   assert.equal(mode({}), 'idle');
@@ -55,7 +55,13 @@ test('回放工作台只在有片可看时展开，空态给出下一步', () =>
   assert.equal(action({ editor: 'idle', placeholderState: 'empty', hasSelection: true }), 'date');
   assert.equal(action({ editor: 'idle', placeholderState: 'error', hasSelection: true }), 'retry');
   assert.equal(action({ editor: 'idle', placeholderState: 'empty', hasSelection: true, retryVisible: true }), 'retry');
-  assert.match(css, /\[data-editor='idle'\] :is\(\.replay-toolbar/);
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 2 }), true);
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 0 }), false);
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 4, previewFailed: true }), false);
+  assert.equal(context.replayHasPicture({ hidden: false, readyState: 4, error: {} }), false);
+  assert.equal(context.replayHasPicture({ hidden: true, readyState: 4 }), false);
+  assert.match(css, /\[data-editor='idle'\] :is\(\.legacy-timeline-metadata/);
+  assert.match(css, /#go-live:not\(\[hidden\]\):not\(:disabled\)/);
   assert.match(css, /#replay-empty-action:not\(\[hidden\]\) \{ animation: motion-enter/);
   assert.match(css, /editor-reveal\[data-editor='ready'\] \.replay-control-panel \{ animation: motion-sheet-enter/);
   assert.match(script, /dataset\?\.editor === 'idle'/);
