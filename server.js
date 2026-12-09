@@ -1293,7 +1293,8 @@ app.put('/console/api/outputs/:id', (req, res) => {
     }
     const result = renameManagedOutput(req.params.id, String(req.body?.newName || '').trim());
     if (!result) return res.status(404).json({ success: false, error: '成片不存在。' });
-    res.json({ success: true, ...result });
+    const id = outputId(result.relativePath);
+    res.json({ success: true, ...result, id, streamUrl: `/console/api/outputs/${id}/stream`, thumbnailUrl: `/console/api/outputs/${id}/thumbnail` });
   } catch (error) { res.status(['OUTPUT_EXISTS', 'OUTPUT_BUSY', 'OUTPUT_RENAME_PENDING'].includes(error.code) ? 409 : 400).json({ success: false, error: error.message }); }
 });
 app.delete('/console/api/outputs/:id', (req, res) => {

@@ -200,7 +200,7 @@ test('公网录像控制台贯通认证、摄像头回放、成片保护、上�
     assert.doesNotMatch(consoleScript, /selection-gap-warning/);
     assert.match(consoleScript, /function prefersStandardMp4\(\)/);
     assert.match(consoleScript, /function handlePlaybackError\(\)/);
-    assert.match(consoleScript, /function showScrubTime\(ms, context = ''\)/);
+    assert.match(consoleScript, /function showScrubTime\(ms, gear\)/);
     assert.equal((await request(publicBase, '/console/api/bootstrap')).status, 401);
     assert.equal((await request(publicBase, '/console/api/cache')).status, 401);
     assert.equal((await request(publicBase, '/console/api/export/stop', { method: 'POST', origin, body: { taskId: 'missing' } })).status, 401);

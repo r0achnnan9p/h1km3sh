@@ -35,9 +35,14 @@ test('成片改名不覆盖已有目标，删除只接受有效成片 ID', () =>
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'output-library-mutate-'));
   try {
     fs.writeFileSync(path.join(root, 'one.mp4'), 'one'); fs.writeFileSync(path.join(root, 'two.mp4'), 'two');
-    const id = outputId('one.mp4');
+    const before = listOutputLibrary(root).find(file => file.filename === 'one.mp4');
+    const id = before.id;
+    assert.match(before.fileKey, /^\d+:\d+$/);
     assert.throws(() => renameLibraryOutput(root, id, 'two.mp4'), error => error.code === 'OUTPUT_EXISTS');
     const renamed = renameLibraryOutput(root, id, 'three.mp4');
+    const after = listOutputLibrary(root).find(file => file.filename === 'three.mp4');
+    assert.equal(after.fileKey, before.fileKey);
+    assert.notEqual(after.id, before.id);
     assert.equal(renamed.filename, 'three.mp4');
     assert.equal(fs.readFileSync(path.join(root, 'three.mp4'), 'utf8'), 'one');
     assert.equal(deleteLibraryOutput(root, outputId('three.mp4')).size, 3);

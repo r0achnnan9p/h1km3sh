@@ -77,10 +77,13 @@ test('static fixture export gaps, completion, uploads, rename and deletion mutat
   assert.ok(completed.outputs.every(output => output.thumbnailUrl?.endsWith('/thumbnail')));
   const output = completed.outputs[0], endpoint = `/console/api/outputs/${output.id}`;
   assert.equal((await h.request(endpoint, 'PUT', { newName: 'renamed.mp4' })).status, 200);
-  const uploaded = await h.json(`${endpoint}/upload/cloud189`, 'POST', {}); assert.equal((await h.request(endpoint, 'DELETE')).status, 409);
+  const renamed = (await h.json('/console/api/outputs')).outputs.find(item => item.filename === 'renamed.mp4');
+  assert.equal(renamed.fileKey, output.id); assert.notEqual(renamed.id, output.id);
+  const renamedEndpoint = `/console/api/outputs/${renamed.id}`;
+  const uploaded = await h.json(`${renamedEndpoint}/upload/cloud189`, 'POST', {}); assert.equal((await h.request(renamedEndpoint, 'DELETE')).status, 409);
   await new Promise(resolve => setTimeout(resolve, 65));
   assert.equal((await h.json('/console/api/bootstrap')).uploads.find(item => item.id === uploaded.job.id).status, 'completed');
-  assert.equal((await h.request(endpoint, 'DELETE')).status, 200); assert.equal((await h.json('/console/api/outputs')).outputs.length, 3);
+  assert.equal((await h.request(renamedEndpoint, 'DELETE')).status, 200); assert.equal((await h.json('/console/api/outputs')).outputs.length, 3);
   assert.deepEqual(h.calls, []);
 });
 
@@ -340,7 +343,9 @@ test('synthetic cloud recovery archives, renames, restores and queues one explic
   assert.equal((await h.json(path + '/archive', 'POST', {}, headers)).applied, true);
   assert.equal((await h.json('/review/console/api/bootstrap')).outputs[0].busy, false);
   assert.equal((await h.request(`/review/console/api/outputs/${file.id}`, 'PUT', { newName: 'renamed.mp4' })).status, 200);
-  assert.equal((await h.request(`/review/console/api/outputs/${file.id}/upload/cloud189`, 'POST', {})).status, 409);
+  const renamed = (await h.json('/review/console/api/bootstrap')).outputs.find(item => item.filename === 'renamed.mp4');
+  assert.equal(renamed.fileKey, file.id);
+  assert.equal((await h.request(`/review/console/api/outputs/${renamed.id}/upload/cloud189`, 'POST', {})).status, 409);
   assert.equal((await h.json(path + '/restore', 'POST', {}, headers)).applied, true);
   const restored = await h.json('/review/console/api/bootstrap');
   assert.equal(restored.uploads[0].filename, 'renamed.mp4'); assert.equal(restored.uploads[0].remoteFilename, original.filename);

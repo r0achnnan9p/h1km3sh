@@ -37,7 +37,7 @@ function harness() {
   const document = new Element(); document.body = { dataset: { view: 'library' } }; document.createElement = tag => tag === 'video' ? new Video() : new Element(tag);
   const state = { outputs: Array.from({ length: 4 }, (_, index) => ({ id: `file-${index}`, filename: `Match ${index}.mp4`, streamUrl: `/stream/${index}`, size: 1000 + index, modifiedAt: new Date(Date.now() - index * 60000).toISOString() })) };
   const outputPlayers = createOutputPlayers({ document }), outputCards = new Map();
-  const context = vm.createContext({ exportSubmission: null, pendingTaskFocus: null, replayHoldButtons: [], interruptTimelineScrub() {}, createCollectionFeed, settingsInline: null, outputFeed: null, outputFilter: null, outputDetail: null, outputRequest: 0, stateRequest: 0, consoleSession: 0, createOutputDownload, appPath: value => value, notify() {}, iconSvg, setButtonIcon, createSettingsRow, document, $, state, outputPlayers, outputCards, window: { consoleIntegrations: {} }, uploadAccounts: { stop() {} }, configEditor: null, suspendedConfigEditor: null, activeDialog: null, clockTimer: null, clearTimeout, setAuthMode() {}, setConnection() {} });
+  const context = vm.createContext({ exportSubmission: null, pendingTaskFocus: null, replayHoldButtons: [], interruptTimelineScrub() {}, createCollectionFeed, settingsInline: null, outputFeed: null, outputFilter: null, outputDetail: null, outputRequest: 0, stateRequest: 0, consoleSession: 0, createOutputDownload, appPath: value => value, notify() {}, iconSvg, setButtonIcon, createSettingsRow, document, $, state, outputPlayers, outputCards, window: { consoleIntegrations: {} }, uploadAccounts: { stop() {} }, configEditor: null, suspendedConfigEditor: null, activeDialog: null, clockTimer: null, clearTimeout, setTimeout, TextEncoder, btoa, setAuthMode() {}, setConnection() {} });
   vm.runInContext(script.slice(script.indexOf('function prettyBytes('), script.indexOf('function navigateToUploadSettings(')), context);
   vm.runInContext(script.slice(script.indexOf('function loggedOut('), script.indexOf('async function start(')), context);
   vm.runInContext(script.slice(script.indexOf('function cancelExportSubmission('), script.indexOf('async function submitExportSelection(')), context);
@@ -232,34 +232,110 @@ test('旧详情迟到close不会移走或暂停新详情播放器', async () => 
 });
 
 
-test('成片上传状态使用明确服务标识，完成无多余勾号并保留失败与进行中反馈', () => {
+test('成片卡片只在失败或待核实时显示上传图标，详情仍保留各状态', () => {
   const h = harness(), compact = new Element(), details = new Element();
   const file = { uploads: { cloud189: { status: 'completed' }, bilibili: { status: 'completed' } } };
   h.context.renderOutputUploadStates(compact, file, true);
   h.context.renderOutputUploadStates(details, file);
+  assert.equal(compact.children.length, 0);
   for (const [index, label, icon] of [[0, '189', iconSvg('cloud189', 'provider-wordmark')], [1, 'B站', iconSvg('tv')]]) {
-    const row = compact.children[index];
+    const row = details.children[index];
     assert.equal(row.dataset.status, 'completed');
-    assert.equal(row.innerHTML, icon, '已上传只显示绿色服务图标，不再追加勾号');
-    assert.equal(row.getAttribute('aria-label'), `${label}：已上传`);
-    assert.equal(row.title, `${label}：已上传`);
-    assert.equal(details.children[index].children[0].textContent, `${label}：已上传`);
+    assert.equal(row.children[0].textContent, `${label}：已上传`);
+    assert.equal(row.innerHTML.startsWith(icon), true);
+    assert.doesNotMatch(row.innerHTML, /warning/);
   }
   for (const status of ['none', 'queued', 'uploading', 'failed', 'unknown']) {
-    file.uploads = { cloud189: { status, progress: 42 }, bilibili: { status: 'none' } };
+    file.uploads = { cloud189: { status, progress: 42 }, bilibili: { status: 'completed' } };
     h.context.renderOutputUploadStates(compact, file, true);
-    const row = compact.children[0];
-    assert.equal(row.dataset.status, status);
-    assert.equal(row.innerHTML, iconSvg('cloud189', 'provider-wordmark') + (['failed', 'unknown'].includes(status) ? iconSvg('warning') : ''));
-    assert.doesNotMatch(row.title, /已上传/);
+    h.context.renderOutputUploadStates(details, file);
+    if (['failed', 'unknown'].includes(status)) {
+      assert.equal(compact.children.length, 1);
+      const row = compact.children[0];
+      assert.equal(row.dataset.status, status);
+      assert.equal(row.innerHTML, iconSvg('cloud189', 'provider-wordmark') + iconSvg('warning'));
+    } else assert.equal(compact.children.length, 0);
     if (status === 'uploading') {
-      assert.equal(row.children[0].tag, 'progress');
-      assert.equal(row.children[0].value, 42);
-      assert.equal(row.children[0].getAttribute('aria-label'), '189上传进度');
+      const progress = details.children[0].children.find(node => node.tag === 'progress');
+      assert.equal(progress.value, 42);
+      assert.equal(progress.getAttribute('aria-label'), '189上传进度');
     }
   }
 });
 
+
+test('改名更换路径 id 后同一 fileKey 的卡片留在原滚动位置', () => {
+  const h = harness();
+  h.state.outputs = Array.from({ length: 8 }, (_, index) => ({
+    id: `file-${index}`, fileKey: `inode-${index}`, filename: `Match ${index}.mp4`, streamUrl: `/stream/${index}`,
+    size: 1000 + index, modifiedAt: new Date(1800000000000 - index * 60000).toISOString(),
+  }));
+  h.context.renderOutputs();
+  const list = h.$('output-list'), scroller = h.$('library-scroll');
+  const place = () => {
+    scroller.getBoundingClientRect = () => ({ top: 0, bottom: 200, left: 0, right: 320 });
+    scroller.clientHeight = 200;
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, get: () => list.children.length * 80 });
+    list.children.forEach((card, index) => {
+      card.getBoundingClientRect = () => {
+        const top = index * 80 - scroller.scrollTop;
+        return { top, bottom: top + 80, left: 0, right: 320 };
+      };
+    });
+  };
+  place();
+  scroller.scrollTop = 240;
+  const card = list.children[3];
+  const marked = new Set();
+  card.classList = { add(name) { marked.add(name); }, remove(name) { marked.delete(name); }, toggle() {} };
+  h.state.outputs[3] = { ...h.state.outputs[3], id: 'renamed-id', filename: 'Renamed match.mp4' };
+  h.context.pendingOutputRename = { key: 'inode-3' };
+  h.context.renderOutputs();
+  place();
+  assert.equal(list.children[3], card);
+  assert.equal(card.outputFile.id, 'renamed-id');
+  assert.equal(card.dataset.taskId, 'inode-3');
+  assert.equal(card.getBoundingClientRect().top, 0);
+  assert.equal(scroller.scrollTop, 240);
+  assert.ok(marked.has('output-renamed'));
+});
+
+test('改名成功但列表刷新失败时，名称和下载地址已经换成新路径', async () => {
+  const h = harness(), notices = [];
+  h.state.outputs[0] = { ...h.state.outputs[0], fileKey: 'inode-0', streamUrl: '/console/api/outputs/file-0/stream', thumbnailUrl: '/console/api/outputs/file-0/thumbnail' };
+  h.context.renderOutputs();
+  const sheet = { content: new Element(), actions: new Element(), error: new Element(), closed: false, setPending() {}, close() { this.closed = true; } };
+  Object.assign(h.context, {
+    openDialog: () => sheet,
+    labelledInput(parent, label, value) {
+      const input = new Element('input'); input.value = value;
+      input.focus = () => {}; input.select = () => {}; input.setSelectionRange = () => {};
+      parent.append(input); return input;
+    },
+    normalizeMp4Name: value => String(value).trim().replace(/(?:\.mp4)?$/i, '.mp4'),
+    body: JSON.stringify,
+    notify: message => notices.push(message),
+    bindEnterConfirm() {},
+    refreshOutputs: async () => { throw new Error('列表读取失败'); },
+    api: async () => ({ filename: 'Renamed.mp4', relativePath: 'Renamed.mp4' }),
+  });
+  vm.runInContext(script.slice(script.indexOf('function renameOutput('), script.indexOf('function confirmAction(')), h.context);
+  h.context.renameOutput(h.state.outputs[0]);
+  sheet.content.children[0].value = 'Renamed';
+  await sheet.actions.children[0].click();
+  await Promise.resolve();
+  const card = h.$('output-list').children[0];
+  const download = card.find(node => String(node.className).includes('output-download'));
+  const name = card.find(node => node.className === 'output-name');
+  assert.equal(name.textContent, 'Renamed.mp4');
+  assert.equal(h.state.outputs[0].fileKey, 'inode-0');
+  assert.equal(h.state.outputs[0].id, 'UmVuYW1lZC5tcDQ');
+  assert.equal(h.state.outputs[0].streamUrl, '/console/api/outputs/UmVuYW1lZC5tcDQ/stream');
+  assert.equal(download.href, '/console/api/outputs/UmVuYW1lZC5tcDQ/stream?download=1');
+  assert.equal(download.download, 'Renamed.mp4');
+  assert.equal(card, h.context.outputCards.get('inode-0'));
+  assert.match(notices.join('\n'), /列表同步失败/);
+});
 
 test('session reset aborts pending submission, cancels held replay controls and discards the prior task reveal', () => {
   const h = harness(), controller = new AbortController(), reasons = [];

@@ -20,18 +20,15 @@ function replayElements() {
   return { html, nodes, byId, suppressed };
 }
 
-test('one visible whole-second ruler owns all four directly selectable time windows', () => {
+test('one visible whole-second ruler is the only time control', () => {
   const h = replayElements();
   const sliders = h.nodes.filter(node => node.attrs.role === 'slider' && !h.suppressed(node));
   assert.deepEqual(sliders.map(node => node.attrs.id), ['timeline-overview']);
   assert.equal(sliders[0].attrs.tabindex, '0');
   assert.equal(sliders[0].attrs['aria-valuemax'], '86399');
   assert.equal(h.byId('overview-ruler').attrs.class, 'overview-ruler');
-  const options = h.nodes.filter(node => 'data-timeline-span' in node.attrs);
-  assert.deepEqual(options.map(node => node.attrs['data-timeline-span']), ['86400', '3600', '300', '30']);
-  assert.deepEqual(options.map(node => node.attrs['aria-pressed']), ['true', 'false', 'false', 'false']);
-  for (const option of options) { assert.equal(h.suppressed(option), false); assert.equal(option.attrs['aria-controls'], 'timeline-overview'); }
-  assert.doesNotMatch(h.html, /replay-mode-watch|replay-mode-select|data-replay-mode|远离轨道/);
+  assert.equal(h.nodes.some(node => 'data-timeline-span' in node.attrs), false);
+  assert.doesNotMatch(h.html, /timeline-window-switch|replay-mode-watch|replay-mode-select|data-replay-mode|远离轨道/);
 });
 
 test('legacy references cannot expose a second interactive timeline or boundary handles', () => {

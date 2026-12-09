@@ -32,27 +32,28 @@ test('mobile glass navigation has dark tokens, readable icons and safe-area spac
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
 });
 
-test('timeline retains four explicit windows and precision input without duplicate help', async () => {
+test('timeline stays one full-day ruler and keeps precision input without duplicate help', async () => {
   const { statusDashboardPage } = await import('../lib/status-dashboard.js'); const html = statusDashboardPage();
   for (const id of ['timeline-start-label', 'timeline-middle-label', 'timeline-end-label', 'edit-in', 'edit-out']) assert.ok(html.includes(`id="${id}"`));
-  for (const spanSeconds of [30, 300, 3600, 86400]) assert.ok(html.includes(`data-timeline-span="${spanSeconds}"`));
-  for (const copy of ['timeline-window-label', '导出会在后台继续']) assert.ok(!html.includes(copy));
-  for (const copy of ['先选择开始和结束时间。', '在时间轴定位，或播放到目标画面']) assert.ok(!script.includes(copy));
+  assert.doesNotMatch(html, /data-timeline-span|timeline-window-switch/);
+  assert.match(html, /id="scrub-gears"/);
+  for (const copy of ['timeline-window-label', '导出会在后台继续', '全天', '1 小时', '5 分钟', '30 秒']) assert.ok(!html.includes(`>${copy}<`));
+  for (const copy of ['先选择开始和结束时间。', '在时间轴定位，或播放到目标画面', '先标记入点，再标记出点。']) assert.ok(!script.includes(copy));
 });
 
-test('changing zoom keeps the playhead time and ignores unsupported spans', () => {
-  const state = { date: '2026-09-30', segments: [{ start: '2026-09-30T00:00:00.000Z', duration: 86400 }], cursorMs: 20.25 * 3600000, inMs: null, outMs: null, timelineSpanSeconds: 3600, timelineStartMs: 20 * 3600000 };
+test('a stored window span cannot zoom the ruler off the selected day', () => {
+  const state = { date: '2026-09-30', segments: [{ start: '2026-09-30T00:00:00.000Z', duration: 86400 }], cursorMs: 20.25 * 3600000, inMs: null, outMs: null, timelineSpanSeconds: 30, timelineStartMs: 20 * 3600000 };
   const context = vm.createContext({
     precisionTimeline: null, state, Math, document: { querySelectorAll: () => [] },
-    dateStart: () => 0, timelineLimit: () => 86400000, renderTimeline() {}, syncTimelineZoomButtons() {}
+    dateStart: () => 0, timelineLimit: () => 86400000, renderTimeline() {}
   });
   vm.runInContext(script.slice(script.indexOf('function timelineWindow('), script.indexOf('function renderOverview(')), context);
   vm.runInContext(script.slice(script.indexOf('function setTimelineWindow('), script.indexOf('function renderTimeline(')), context);
-  vm.runInContext('globalThis.TIMELINE_SPANS = [30, 300, 3600, 86400]', context);
-  const cursor = state.cursorMs;
-  context.setTimelineSpan(30); assert.equal(state.timelineSpanSeconds, 30);
-  assert.equal(context.timelineWindow().start + 15000, cursor);
-  context.setTimelineSpan(45); assert.equal(state.timelineSpanSeconds, 30);
+  assert.equal(context.timelineWindow().span, 86_400_000);
+  assert.equal(context.timelineWindow().start, 0);
+  context.setTimelineWindow(state.cursorMs);
+  assert.equal(state.timelineStartMs, 0);
+  assert.equal(state.cursorMs, 20.25 * 3600000);
 });
 
 test('text selection is disabled globally and restored for inputs', () => {

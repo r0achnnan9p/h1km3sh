@@ -186,11 +186,16 @@ h3 { font-size: 14px; font-weight: 600; }
 .scrub-time-overlay.visible { opacity: 1; transform: translate(-50%, 0); }
 .scrub-time-value { font: 26px var(--mono); letter-spacing: -.6px; }
 .scrub-date-value { color: var(--muted); font-size: 11px; }
+.scrub-date-value:empty { display: none; }
+.scrub-gears { display: flex; gap: 6px; align-items: center; height: 8px; }
+.scrub-gears[hidden] { display: none; }
+.scrub-gears i { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--dim); }
+.scrub-gears i.active { width: 8px; height: 8px; background: var(--text); }
 /* Library */
 .library-tools { display: flex; align-items: center; flex-wrap: nowrap; gap: 12px; }
 .library-tools > .field:first-child { position: relative; flex: 1 1 260px; min-width: 0; max-width: 420px; }
 .library-tools > .field:last-child { flex: none; }
-.library-tools #output-sort { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2); width: auto; padding-inline: var(--space-3); border-radius: var(--radius-field); font-size: 13px; white-space: nowrap; }
+.library-tools #output-sort { display: inline-flex; align-items: center; justify-content: center; width: var(--control); min-width: var(--control); padding-inline: 0; border-radius: var(--radius-field); }
 .library-search > svg { position: absolute; left: 13px; top: 50%; transform: translateY(-50%); width: 19px; height: 19px; fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-linecap: round; pointer-events: none; }
 .library-tools .library-search input { min-height: 44px; padding-left: 40px; font-size: 16px; }
 .library-summary { display: flex; justify-content: space-between; gap: 15px; padding: 18px 0; color: var(--muted); font-size: 12px; }
@@ -979,6 +984,7 @@ body:is([data-view="library"], [data-view="tasks"]) .views {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overflow-anchor: none;
   overscroll-behavior-y: contain;
 }
 /* On very short displays, allow the controls to scroll away before they can
@@ -1007,8 +1013,9 @@ body:is([data-view="library"], [data-view="tasks"]) .views {
 .output-detail-actions > .ui-icon-button span { white-space: nowrap; }
 @media (max-width: 1023px) {
   .library-tools .library-search input, .library-tools #output-sort { min-height: 52px; }
+  .library-tools #output-sort { width: 52px; min-width: 52px; }
   .output-grid { display: block; overflow: hidden; border: 1px solid var(--glass-edge); border-radius: var(--radius-panel); background: var(--glass-light); }
-  .output-card { display: grid; grid-template-columns: clamp(80px, 28%, 112px) minmax(0, 1fr) var(--control); align-items: center; gap: 8px; min-height: 88px; padding: 12px 8px; border: 0; border-bottom: 1px solid rgba(255,255,255,.10); border-radius: 0; background: transparent; }
+  .output-card { display: grid; grid-template-columns: clamp(72px, 26%, 112px) minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 88px; padding: 12px 8px; border: 0; border-bottom: 1px solid rgba(255,255,255,.10); border-radius: 0; background: transparent; }
   .output-card:last-child { border-bottom: 0; }
   .output-card > .output-preview { margin: 0; }
   .output-card .output-preview-surface { border-radius: var(--radius-tile); }
@@ -1018,12 +1025,19 @@ body:is([data-view="library"], [data-view="tasks"]) .views {
   .output-card .output-name { min-height: 44px; font-size: 15px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: normal; }
   .output-card .output-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; margin-top: 0; }
   .output-card .tag-pill { display: none; }
-  .output-card .output-actions { border: 0; padding: 0; margin: 0; display: block; }
-  .output-card .output-actions > :not(.output-more) { display: none; }
-  .output-card .output-actions > .output-more { width: 44px; height: 44px; }
+  .output-card .output-actions { border: 0; padding: 0; margin: 0; display: flex; align-items: center; }
+  .output-card .output-actions > :not(.output-more):not(.output-rename-icon) { display: none; }
+  .output-card .output-actions > .output-rename-icon,
+  .output-card .output-actions > .output-more { display: inline-grid; width: 44px; height: 44px; }
 }
 
-.output-upload-statuses { display: flex; gap: 8px; min-height: 16px; }
+.output-upload-statuses { display: flex; gap: 8px; min-height: 0; }
+.output-upload-statuses:empty, .output-upload-statuses[hidden] { display: none; }
+.output-rename-icon { display: none; }
+.output-card.output-renamed { background-color: var(--tint); }
+@media (prefers-reduced-motion: no-preference) {
+  .output-card.output-renamed { animation: output-rename-flash 640ms var(--ease-release); }
+}
 .output-upload-state { display: inline-flex; align-items: center; gap: 3px; color: var(--muted); }
 .output-upload-state svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; }
 .output-upload-state[data-status="completed"] { color: var(--green); }
@@ -1295,15 +1309,6 @@ body.precision-layout[data-view='replay'] .connection-banner { flex:none; margin
 .precision-layout #view-replay.focus-replay .replay-media-tools > button { position:static; inset:auto; display:inline-grid; place-items:center; flex:none; width:var(--control); height:var(--control); min-width:var(--control); min-height:var(--control); margin:0; padding:var(--space-2); border:0; border-radius:var(--radius-pill); background:transparent; color:var(--text); }
 .precision-layout #view-replay.focus-replay .replay-media-tools > button svg { width:24px; height:24px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .precision-layout #view-replay.focus-replay .replay-media-tools #go-live[aria-pressed='true'] { color:var(--green); }
-.precision-layout #view-replay.focus-replay .timeline-window-switch { position:relative; grid-column:2; grid-row:1; display:flex; align-items:center; flex:none; width:272px; min-height:var(--control); padding:0; border:1px solid var(--line); border-radius:var(--radius-pill); background:var(--fill-well); overflow:hidden; }
-.precision-layout #view-replay.focus-replay .timeline-window-switch::before {
-  content:''; position:absolute; z-index:0; inset:0 auto 0 0; width:25%;
-  border-radius:var(--radius-pill); background:var(--accent); pointer-events:none;
-  transform:translateX(calc(var(--seg-index, 0) * 100%));
-  transition:transform var(--dur) var(--ease-release);
-}
-.precision-layout #view-replay.focus-replay .timeline-window-switch > button { position:relative; z-index:1; display:flex; align-items:center; justify-content:center; flex:1; height:var(--control); min-height:var(--control); min-width:var(--control); padding:0 var(--space-1); border:0; border-radius:var(--radius-pill); background:transparent; color:var(--muted); font:14px var(--font); white-space:nowrap; }
-.precision-layout #view-replay.focus-replay .timeline-window-switch > button[aria-pressed='true'] { color:var(--on-accent); background:transparent; font-weight:600; }
 .precision-layout #view-replay.focus-replay .precision-track-host { position:relative; grid-column:1/-1; grid-row:2; width:100%; height:48px; min-height:44px; min-width:0; margin:0; }
 .precision-layout #view-replay.focus-replay .precision-track-host .timeline-overview { height:48px; min-height:var(--control); border:0; border-radius:0; background:transparent; overflow:hidden; touch-action:pan-y; }
 .precision-layout #view-replay.focus-replay .precision-track-host .timeline-scroll { position:absolute; inset:0; margin:0; padding:0; }
@@ -1365,6 +1370,7 @@ body.precision-layout[data-view='replay'] .connection-banner { flex:none; margin
   color: var(--muted); background: var(--surface); font-size: 13px;
 }
 .player-placeholder strong { color: var(--text); font-size: 19px; font-weight: 600; }
+.player-placeholder strong:empty, .player-placeholder #preview-state-help:empty { display: none; }
 .preview-emblem { display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: var(--space-1); border-radius: var(--radius-panel); color: var(--accent); background: var(--tint); }
 .preview-emblem svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .precision-layout #view-replay .video-status {
@@ -1404,8 +1410,6 @@ body.precision-layout[data-view='replay'] .connection-banner { flex:none; margin
   .precision-layout #view-replay.focus-replay .timeline-time-editor { grid-column:2; grid-row:1; justify-self:end; }
   .precision-layout #view-replay.focus-replay .replay-media-tools { grid-column:1; grid-row:3; justify-self:start; margin-left:0; }
   .precision-layout #view-replay.focus-replay .timeline-section { grid-template-columns:minmax(0,1fr) auto; grid-template-rows:var(--control) 48px auto; }
-  .precision-layout #view-replay.focus-replay .timeline-window-switch { grid-column:2; grid-row:3; width:184px; }
-  .precision-layout #view-replay.focus-replay .timeline-window-switch > button { padding-inline:0; font-size:13px; }
   .precision-layout #view-replay.focus-replay .replay-selection-editor { grid-template-columns:minmax(0,1fr); }
   .precision-layout #view-replay.focus-replay .mark-controls { grid-column:1; grid-row:1; }
   .precision-layout #view-replay.focus-replay .replay-actions { grid-column:1; grid-row:2; }
@@ -1426,7 +1430,6 @@ body.precision-layout[data-view='replay'] .connection-banner { flex:none; margin
   .precision-layout #view-replay.focus-replay .timeline-time-editor { grid-column:1; grid-row:1; justify-self:start; }
   .precision-layout #view-replay.focus-replay .replay-media-tools { grid-column:2; grid-row:1; }
   .precision-layout #view-replay.focus-replay .precision-track-host { grid-row:3; }
-  .precision-layout #view-replay.focus-replay .timeline-window-switch { grid-column:1/-1; grid-row:4; width:100%; }
   .precision-layout #view-replay.focus-replay .mark-field > button:first-child { width:56px; min-width:56px; }
 }
 @media (max-width:399px) {
@@ -1491,7 +1494,6 @@ body.precision-layout[data-view='replay'] .connection-banner { flex:none; margin
 }
 @media (orientation:landscape) and (max-height:540px) and (min-width:568px) and (max-width:859px) {
   .precision-layout #view-replay.focus-replay .timeline-section { grid-template-columns:minmax(0,1fr); }
-  .precision-layout #view-replay.focus-replay .timeline-window-switch { grid-column:1; grid-row:3; justify-self:end; }
   .precision-layout #view-replay.focus-replay .replay-selection-editor { grid-template-columns:minmax(0,1fr); }
   .precision-layout #view-replay.focus-replay .mark-controls { grid-column:1; grid-row:1; }
   .precision-layout #view-replay.focus-replay .replay-actions { grid-column:1; grid-row:2; }
@@ -1620,7 +1622,6 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 /* 午夜霜玻璃工具层：来源和日期是冷色描边芯片，播放键是霜面，导出才是白色胶囊。 */
 .precision-layout #view-replay.focus-replay .playback-quick-controls select,
 .precision-layout #view-replay.focus-replay .replay-date-controls,
-.precision-layout #view-replay.focus-replay .timeline-window-switch,
 .precision-layout #view-replay.focus-replay .mark-field {
   border-color: var(--glass-edge); background: var(--glass-light);
 }
@@ -1644,6 +1645,7 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 @keyframes motion-sheet-enter { from { opacity: 0; transform: translateY(var(--motion-distance)); } to { opacity: 1; transform: none; } }
 @keyframes motion-view { from { opacity: 0; } to { opacity: 1; } }
 @keyframes motion-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes output-rename-flash { from { background-color: var(--tint); } to { background-color: transparent; } }
 @keyframes motion-confirm { from { opacity: .72; transform: scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes motion-mark-pulse { 0% { transform: scale(1); } 45% { transform: scale(1.015); } 100% { transform: scale(1); } }
 @keyframes motion-hud-pop { 0% { transform: translateY(-50%) scale(.94); } 60% { transform: translateY(-50%) scale(1.02); } 100% { transform: translateY(-50%) scale(1); } }
@@ -1753,7 +1755,7 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 #replay-empty-action:not([hidden]) { animation: motion-enter var(--dur) var(--ease) backwards; }
 .player-placeholder.state-settle :is(#preview-state-title, #preview-state-help) { animation: motion-fade var(--dur-fast) var(--ease) backwards; }
 .precision-layout #view-replay.focus-replay.editor-reveal[data-editor='ready'] .replay-control-panel { animation: motion-sheet-enter var(--dur) var(--ease) backwards; }
-.precision-layout #view-replay.focus-replay[data-editor='idle'] :is(.legacy-timeline-metadata, .precision-track-host, .time-labels, .timeline-window-switch, .replay-selection-editor, #retry-recordings) { display: none; }
+.precision-layout #view-replay.focus-replay[data-editor='idle'] :is(.legacy-timeline-metadata, .precision-track-host, .time-labels, .replay-selection-editor, #retry-recordings) { display: none; }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar {
   display: flex; grid-column: 1 / -1; justify-content: flex-start; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent;
 }
@@ -1770,7 +1772,6 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-control-panel:not(:has(#playback-notice:not(:empty))):not(:has(#go-live:not([hidden]):not(:disabled))) { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .precision-layout .side-nav.sliding-nav::before,
-  .precision-layout #view-replay.focus-replay .timeline-window-switch::before,
   .precision-layout .task-tabs::before,
   .console-app .app-dialog,
   .precision-layout #view-replay.focus-replay .mark-field,

@@ -40,7 +40,7 @@ class Element {
 function renameHarness(api) {
   const sheet = { content: new Element(), actions: new Element(), error: new Element(), pending: false, closed: false, setPending(value) { this.pending = value; this.actions.children.forEach(button => { button.disabled = value; }); }, close() { this.closed = true; } };
   const notices = [];
-  const context = vm.createContext({ setButtonIcon, createSettingsRow, bindEnterConfirm, openDialog: () => sheet, normalizeMp4Name: value => value.trim().replace(/(?:\.mp4)?$/i, '.mp4'), document: { createElement: () => new Element() }, api, body: JSON.stringify, renderOutputs() {}, refreshOutputs: async () => {}, notify: message => notices.push(message) });
+  const context = vm.createContext({ setButtonIcon, createSettingsRow, bindEnterConfirm, openDialog: () => sheet, normalizeMp4Name: value => value.trim().replace(/(?:\.mp4)?$/i, '.mp4'), document: { createElement: () => new Element() }, api, body: JSON.stringify, renderOutputs() {}, refreshOutputs: async () => {}, notify: message => notices.push(message), pendingOutputRename: null });
   const buttonStart = script.lastIndexOf('function addButton(');
   vm.runInContext(script.slice(buttonStart, script.indexOf('function renderOutputs(', buttonStart)), context);
   vm.runInContext(script.slice(script.indexOf('function labelledInput('), script.indexOf('function mp4Basename(')), context);
@@ -163,7 +163,7 @@ test('keyboard avoidance also applies to desktop and landscape dialog centering'
 test('library tools remove visible field labels and keep one-row search/icon sorting', () => {
   const html = statusDashboardPage(); const tools = html.slice(html.indexOf('<div class="library-tools"'), html.indexOf('<div class="library-summary"'));
   assert.match(tools, /aria-label="查找成片" placeholder="搜索"/);
-  assert.match(tools, /aria-label="成片排序：最新在前，点击切换为最早在前"/); assert.doesNotMatch(tools, /<span>(查找成片|排序)<\/span>/);
+  assert.match(tools, /aria-label="成片排序：最新在前，点击切换为最早在前"/); assert.doesNotMatch(tools, /<span>(查找成片|排序|最新在前|最早在前)<\/span>/);
   const css = fs.readFileSync(new URL('../public/console.css', import.meta.url), 'utf8');
   assert.match(css, /\.library-tools \{[^}]*flex-wrap: nowrap/);
   assert.match(css, /\.ui-icon-button \{[^}]*min-height: 44px/);

@@ -27,7 +27,7 @@ test('桌面和手机共用页头来源与选段面板，所有标记和编辑�
  const h=replayMarkup(), view=h.byId('view-replay'), topbar=h.byClass('replay-topbar');
  const panel=h.byId('replay-control-panel'), editor=h.byClass('replay-editor'), selection=h.byId('replay-selection-editor');
  assert.equal(view.attrs['data-replay-mode'],undefined);
- assert.deepEqual(h.nodes.filter(node=>'data-timeline-span' in node.attrs).map(node=>node.attrs['data-timeline-span']),['86400','3600','300','30']);
+ assert.equal(h.nodes.some(node=>'data-timeline-span' in node.attrs),false);
  assert.equal(h.nodes.some(node=>/^replay-mode-/.test(node.attrs.id||'')),false);
  assert.ok(h.within(topbar,view));assert.ok(h.within(panel,editor));assert.ok(h.within(selection,panel));
  for(const id of ['quick-source-select','quick-camera-select','previous-day','playback-context','next-day']){
