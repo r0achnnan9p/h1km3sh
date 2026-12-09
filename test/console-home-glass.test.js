@@ -90,6 +90,14 @@ test('动效集中在 token，时间尺不被动效拖慢，减少动效时停�
   assert.match(css, /--motion-distance:\s*6px/);
   assert.match(css, /--motion-press:\s*\.97/);
   assert.match(css, /--ease-release:\s*cubic-bezier\(\.16,1\.04,\.32,1\)/);
+  assert.match(css, /--ease-exit:\s*cubic-bezier\(\.4,0,1,1\)/);
+  assert.match(css, /button\.nav-item:not\(:disabled\):active/);
+  assert.match(css, /\.scrub-gears i\.active \{ opacity: 1; background: var\(--text\); transform: scale\(1\.35\); \}/);
+  assert.match(css, /@keyframes motion-gear-tick/);
+  assert.match(css, /\.app-dialog\[open\]\[data-closing='true'\] \{ pointer-events: none; animation: motion-dialog-exit/);
+  assert.match(css, /animation: motion-sheet-exit var\(--dur\) var\(--ease-exit\) forwards/);
+  assert.match(css, /html\.view-switching \.workspace-main \{ view-transition-name: console-workspace; \}/);
+  assert.match(css, /\.motion-arrive \{ animation: motion-enter/);
   assert.match(css, /button:not\(:disabled\):active \{ transform: scale\(var\(--motion-press\)\); \}/);
   assert.match(css, /button:disabled \{ transform: none; \}/);
   assert.doesNotMatch(css, /transition:\s*all\b/);

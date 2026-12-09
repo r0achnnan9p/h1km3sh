@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const source = fs.readFileSync(new URL('../public/touch-controls.js', import.meta.url), 'utf8').replace(/^import .*;$/gm, '').replaceAll('export ', '');
-function harness({ showFails = false } = {}) {
+function harness({ showFails = false, motion = false } = {}) {
   const closes = [], scrolls = [];
   let document;
   class Node {
-    constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.props = new Map(); this.classes = new Set(); this.isConnected = true; this.disabled = false; this.style = { setProperty: (k,v) => this.props.set(k,v), getPropertyValue: k => this.props.get(k) || '', removeProperty: k => this.props.delete(k) }; this.classList = { add: k => this.classes.add(k), remove: k => this.classes.delete(k), contains: k => this.classes.has(k) }; }
+    constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.dataset = {}; this.props = new Map(); this.classes = new Set(); this.isConnected = true; this.disabled = false; this.offsetWidth = 320; this.style = { setProperty: (k,v) => this.props.set(k,v), getPropertyValue: k => this.props.get(k) || '', removeProperty: k => this.props.delete(k) }; this.classList = { add: k => this.classes.add(k), remove: k => this.classes.delete(k), contains: k => this.classes.has(k) }; }
     append(...nodes) { for (const n of nodes) { n.parent = this; this.children.push(n); } }
     remove() { this.isConnected = false; if (this.parent) this.parent.children = this.parent.children.filter(n => n !== this); }
     contains(node) { return node === this || this.children.some(child => child.contains(node)); }
@@ -29,10 +29,11 @@ function harness({ showFails = false } = {}) {
   const root = new Node('html'); root.clientHeight = 873;
   const previous = new Node('button');
   document = { documentElement: root, body: new Node('body'), activeElement: previous, createElement: tag => new Node(tag), querySelector: () => previous };
-  const window = { innerHeight: 932, matchMedia: () => ({ matches: true }), scrollX: 0, scrollY: 150, scrollTo: (x,y) => scrolls.push([x,y]), addEventListener() {}, removeEventListener() {} };
+  const timers = [];
+  const window = { innerHeight: 932, matchMedia: query => ({ matches: motion ? !String(query).includes('prefers-reduced-motion') : true }), scrollX: 0, scrollY: 150, scrollTo: (x,y) => scrolls.push([x,y]), addEventListener() {}, removeEventListener() {}, setTimeout: (fn, delay) => { timers.push({ fn, delay }); return timers.length; }, clearTimeout(id) { if (timers[id - 1]) timers[id - 1].fn = () => {}; } };
   const context = vm.createContext({ iconSvg, document, window, requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
   vm.runInContext(source, context);
-  return { context, document, root, previous, closes, scrolls };
+  return { context, document, root, previous, closes, scrolls, timers };
 }
 test('modal locks document scroll, focuses title, and restores original scroll and focus on close', () => {
   const h = harness(), sheet = h.context.openDialog('设置');
@@ -110,4 +111,44 @@ test('a guarded route change and repeated platform dismissals keep a dirty edito
   assert.equal(h.context.dismissActiveDialog(), false);
   sheet.dialog.children.at(-1).children[1].emit('click');
   assert.equal(h.context.dismissActiveDialog(), true);
+});
+
+test('sheet dismissal plays the exit and a replacement or route change closes immediately', () => {
+  const h = harness({ motion: true }), sheet = h.context.openDialog('设置');
+  sheet.close();
+  assert.equal(sheet.dialog.open, true);
+  assert.equal(sheet.dialog.dataset.closing, 'true');
+  assert.equal(h.timers.length, 1);
+  sheet.dialog.emit('animationend', sheet.dialog, { animationName: 'motion-sheet-exit' });
+  assert.equal(sheet.dialog.open, false);
+  h.closes.shift()();
+  const first = h.context.openDialog('一');
+  const second = h.context.openDialog('二');
+  assert.equal(first.dialog.open, false, 'a replacement dialog does not wait out the exit');
+  assert.equal(second.dialog.open, true);
+  second.close();
+  assert.equal(second.dialog.dataset.closing, 'true');
+  h.timers.at(-1).fn();
+  assert.equal(second.dialog.open, false, 'the safety timer still closes if the animation event never arrives');
+});
+
+test('a phone sheet pull keeps the drag offset until the exit animation finishes', () => {
+  const h = harness({ motion: true }), sheet = h.context.openDialog('设置');
+  const head = sheet.dialog.children[0];
+  const start = { isPrimary: true, pointerType: 'touch', pointerId: 1, clientX: 60, clientY: 20 };
+  head.emit('pointerdown', head, start);
+  head.emit('pointermove', head, { ...start, clientY: 100 });
+  assert.equal(sheet.dialog.style.getPropertyValue('--sheet-drag-y'), '80px');
+  head.emit('pointerup', head, { ...start, clientY: 100 });
+  assert.equal(sheet.dialog.open, true);
+  assert.equal(sheet.dialog.dataset.closing, 'true');
+  assert.equal(sheet.dialog.style.getPropertyValue('--sheet-drag-y'), '80px');
+  const dirty = h.context.openDialog('编辑', '', { initialDirty: true });
+  assert.equal(sheet.dialog.open, false);
+  dirty.dialog.children[0].emit('pointerdown', dirty.dialog.children[0], start);
+  dirty.dialog.children[0].emit('pointermove', dirty.dialog.children[0], { ...start, clientY: 100 });
+  dirty.dialog.children[0].emit('pointerup', dirty.dialog.children[0], { ...start, clientY: 100 });
+  assert.equal(dirty.dialog.open, true);
+  assert.equal(dirty.dialog.dataset.closing, undefined);
+  assert.equal(dirty.dialog.style.getPropertyValue('--sheet-drag-y'), '');
 });

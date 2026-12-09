@@ -27,7 +27,7 @@
   --control-sm: 40px; --control: 44px; --control-lg: 56px; --radius-pill: 999px;
   --fill-control: rgba(255,255,255,.12); --fill-control-strong: rgba(255,255,255,.22);
   --warning-tint: rgba(255,210,122,.16); --coral-tint: rgba(255,157,138,.14); --coral-edge: rgba(255,157,138,.4);
-  --ease: cubic-bezier(.2,.8,.2,1); --ease-release: cubic-bezier(.16,1.04,.32,1); --dur-fast: 120ms; --dur: 200ms; --dur-slow: 320ms;
+  --ease: cubic-bezier(.2,.8,.2,1); --ease-release: cubic-bezier(.16,1.04,.32,1); --ease-exit: cubic-bezier(.4,0,1,1); --dur-fast: 120ms; --dur: 200ms; --dur-slow: 320ms;
   --motion-distance: 6px; --motion-press: .97;
   --z-nav: 40; --z-sheet: 60; --z-toast: 80; --z-hud: 100; --rail: var(--sidebar); --side-panel: clamp(320px,22vw,420px);
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
@@ -44,6 +44,14 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 button, input, select, a { -webkit-tap-highlight-color: transparent; }
 button:not(:disabled) { transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), opacity var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease-release); }
 button:not(:disabled):active { transform: scale(var(--motion-press)); }
+button.nav-item:not(:disabled):active,
+.mobile-nav button:not(:disabled):active,
+.task-tabs button:not(:disabled):active,
+button.settings-item:not(:disabled):active,
+button.choice-option:not(:disabled):active,
+button.output-name:not(:disabled):active { transform: none; }
+.mobile-nav button:not(:disabled):active,
+button.nav-item:not(:disabled):active { opacity: .72; }
 button:disabled { transform: none; }
 button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 [hidden] { display: none !important; }
@@ -187,10 +195,10 @@ h3 { font-size: 14px; font-weight: 600; }
 .scrub-time-value { font: 26px var(--mono); letter-spacing: -.6px; }
 .scrub-date-value { color: var(--muted); font-size: 11px; }
 .scrub-date-value:empty { display: none; }
-.scrub-gears { display: flex; gap: 6px; align-items: center; height: 8px; }
+.scrub-gears { display: flex; gap: 6px; align-items: center; height: 10px; }
 .scrub-gears[hidden] { display: none; }
-.scrub-gears i { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--dim); }
-.scrub-gears i.active { width: 8px; height: 8px; background: var(--text); }
+.scrub-gears i { width: 6px; height: 6px; border-radius: var(--radius-pill); background: var(--dim); opacity: .45; transform: scale(1); transition: transform var(--dur-fast) var(--ease-release), opacity var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
+.scrub-gears i.active { opacity: 1; background: var(--text); transform: scale(1.35); }
 /* Library */
 .library-tools { display: flex; align-items: center; flex-wrap: nowrap; gap: 12px; }
 .library-tools > .field:first-child { position: relative; flex: 1 1 260px; min-width: 0; max-width: 420px; }
@@ -200,7 +208,8 @@ h3 { font-size: 14px; font-weight: 600; }
 .library-tools .library-search input { min-height: 44px; padding-left: 40px; font-size: 16px; }
 .library-summary { display: flex; justify-content: space-between; gap: 15px; padding: 18px 0; color: var(--muted); font-size: 12px; }
 .output-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); align-items: start; gap: 18px; }
-.output-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.output-card { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); transition: background-color var(--dur-fast) var(--ease); }
+.output-card:active, .task-card:active { background-color: var(--tint); }
 .output-preview { margin: 0 0 13px; min-width: 0; }
 .output-preview-surface { position: relative; overflow: hidden; border-radius: var(--radius-tile); background: var(--bg); }
 .output-preview .output-player { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; margin: 0; max-height: 65vh; }
@@ -235,7 +244,7 @@ h3 { font-size: 14px; font-weight: 600; }
 .section-title > span { color: var(--muted); font-size: 11px; }
 .section-title.spaced { margin-top: 32px; }
 .task-list { display: grid; gap: 12px; }
-.task-card { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; }
+.task-card { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); min-width: 0; transition: background-color var(--dur-fast) var(--ease); }
 .task-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; }
 .task-heading strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .task-state { flex: none; color: var(--cyan); font-size: 11px; }
@@ -272,6 +281,7 @@ h3 { font-size: 14px; font-weight: 600; }
 /* Row focus rings must stay inside the clipped, rounded group. */
 button.settings-item:focus-visible { outline-offset: -3px; }
 button.settings-item:hover:not(:disabled) { background: rgba(255,255,255,.06); }
+button.settings-item:active:not(:disabled) { background: var(--tint); }
 .settings-item-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--radius-tile); background: rgba(255,255,255,.12); color: var(--accent); }
 .settings-item-icon svg, .settings-item-status svg, .settings-item-chevron svg, .settings-item-action svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .settings-item-icon svg { width: 20px; height: 20px; }
@@ -378,6 +388,7 @@ button.settings-item:hover:not(:disabled) { background: rgba(255,255,255,.06); }
 .console-app .control-trigger { min-height: 44px; padding: 10px 12px; border-radius: var(--radius-tile); background: var(--surface); color: var(--text); font-size: 13px; box-shadow: none; }
 .console-app .choice-option { min-height: 50px; padding: 12px 14px; border-radius: var(--radius-tile); border-color: var(--line); background: var(--fill-well); color: var(--text); font-size: 15px; }
 .console-app .choice-option:hover { background: var(--surface2); }
+.console-app .choice-option:active:not(:disabled) { background: var(--tint); }
 .console-app .choice-option[aria-pressed='true'] { border-color: var(--accent); color: var(--accent); background: var(--tint); }
 .console-app .calendar-day { min-height: 44px; border-radius: var(--radius-tile); background: var(--surface2); color: var(--text); font-size: 13px; }
 .console-app .calendar-day.selected { background: var(--accent); color: var(--on-accent); }
@@ -1654,6 +1665,11 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 @keyframes motion-detail-enter { from { opacity: 0; transform: translateX(var(--motion-distance)); } to { opacity: 1; transform: none; } }
 @keyframes motion-progress-pulse { 0%, 100% { opacity: .45; } 50% { opacity: .95; } }
 @keyframes motion-spin-once { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes motion-dialog-exit { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(var(--motion-distance)); } }
+@keyframes motion-sheet-exit { from { opacity: 1; transform: translateY(var(--sheet-drag-y, 0px)); } to { opacity: 0; transform: translateY(100%); } }
+@keyframes motion-fade-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes motion-gear-tick { 0% { transform: scale(1); } 45% { transform: scale(1.7); } 100% { transform: scale(1.35); } }
+@keyframes motion-icon-in { from { opacity: .4; transform: scale(.84); } to { opacity: 1; transform: none; } }
 .app-reload svg.spin-once { animation: motion-spin-once var(--dur-slow) var(--ease-release); }
 .cover-dropzone { transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease-release); }
 .cover-dropzone.drag-over { transform: scale(1.01); }
@@ -1666,12 +1682,22 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
   .console-app .calendar-day:hover:not(.selected) { background: var(--tint); border-color: var(--glass-edge); }
 }
 .precision-layout .view.active { animation: motion-view var(--dur) var(--ease) both; }
+html.view-switching .workspace-main { view-transition-name: console-workspace; }
+html.view-switching .precision-layout .view.active { animation: none; }
+html.view-switching::view-transition-old(root),
+html.view-switching::view-transition-new(root) { animation: none; }
+html.view-switching::view-transition-group(console-workspace) { animation-duration: 0s; }
+html.view-switching::view-transition-old(console-workspace) { animation: motion-fade-out var(--dur-fast) var(--ease-exit) both; }
+html.view-switching::view-transition-new(console-workspace) { animation: motion-view var(--dur) var(--ease) both; }
 .console-app .app-dialog[open] { animation: motion-enter var(--dur) var(--ease) both; }
 .console-app .app-dialog[open]::backdrop { animation: motion-fade var(--dur) var(--ease) both; }
+.console-app .app-dialog[open][data-closing='true'] { pointer-events: none; animation: motion-dialog-exit var(--dur-fast) var(--ease-exit) forwards; }
+.console-app .app-dialog[data-closing='true']::backdrop { animation: motion-fade-out var(--dur-fast) var(--ease-exit) forwards; }
 @media (max-width: 600px) {
   .console-app .app-dialog { transform: translateY(var(--sheet-drag-y, 0px)); transition: transform var(--dur) var(--ease-release); }
   .console-app .app-dialog[open] { animation: motion-sheet-enter var(--dur) var(--ease-release) both; }
   .console-app .app-dialog[data-sheet-dragging='true'] { transition: none; animation: none; }
+  .console-app .app-dialog[open][data-closing='true'] { animation: motion-sheet-exit var(--dur) var(--ease-exit) forwards; transition: none; }
   .console-app .app-dialog[data-sheet-dragging='true'] > .dialog-head::before { background: var(--accent); }
 }
 .precision-layout #view-replay.focus-replay .mark-field { transition: border-color var(--dur-fast) var(--ease), background-color var(--dur-fast) var(--ease); }
@@ -1770,6 +1796,11 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .notice-line { margin: var(--space-2) 0 0; font-size: 13px; line-height: 1.6; }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-control-panel:not(:has(#playback-notice:not(:empty))):not(:has(#go-live:not([hidden]):not(:disabled))) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .scrub-gears i.gear-tick { animation: motion-gear-tick var(--dur) var(--ease-release); }
+  .motion-arrive { animation: motion-enter var(--dur) var(--ease) both; }
+  #transport-toggle.icon-swap svg, #playback-mute.icon-swap svg { transform-box: fill-box; transform-origin: center; animation: motion-icon-in var(--dur-fast) var(--ease-release); }
+}
 @media (prefers-reduced-motion: reduce) {
   .precision-layout .side-nav.sliding-nav::before,
   .precision-layout .task-tabs::before,
@@ -1779,6 +1810,8 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
   .cover-dropzone,
   .output-poster svg,
   .seek-hud { transition: none; animation: none; }
+  .precision-layout button.settings-item:not(:disabled):active::after { transform: rotate(-45deg); }
+  .mobile-nav button:not(:disabled):active, button.nav-item:not(:disabled):active { opacity: 1; }
   .precision-layout #view-replay.focus-replay .mark-field.mark-pulse,
   .seek-hud.visible.pulse,
   .settings-inline,
@@ -1805,7 +1838,9 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
 .precision-layout .task-tabs button[aria-selected='true'] { color: var(--text); background: transparent; box-shadow: none; }
 .precision-layout button.settings-item::after {
   content: ''; justify-self: end; width: 8px; height: 8px; border-right: 1.8px solid var(--dim); border-bottom: 1.8px solid var(--dim); transform: rotate(-45deg);
+  transition: transform var(--dur-fast) var(--ease-release);
 }
+.precision-layout button.settings-item:not(:disabled):active::after { transform: translateX(3px) rotate(-45deg); }
 .precision-layout button.settings-item-danger::after,
 .precision-layout .settings-item-static::after { content: none; }
 .console-app .dialog-actions > .primary-button {

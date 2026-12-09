@@ -305,18 +305,35 @@ function navigate(view, updateHistory = true) {
     }
     if (view === 'settings') { if (typeof uploadAccounts !== 'undefined') uploadAccounts.refresh().catch(() => {}); loadSettings().catch(() => {}); loadCache().catch(() => {}); loadConsoleConfig().catch(() => {}); }
   };
+  const presentNavigation = () => {
+    const willChange = document.body.dataset.view !== view;
+    let reduced = false;
+    try { reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { reduced = false; }
+    const root = document.documentElement;
+    if (willChange && !reduced && typeof document.startViewTransition === 'function' && root?.classList) {
+      root.classList.add('view-switching');
+      const token = navigate.motion = (navigate.motion || 0) + 1;
+      const clear = () => { if (navigate.motion === token) root.classList.remove('view-switching'); };
+      try {
+        const transition = document.startViewTransition(applyNavigation);
+        transition?.finished?.then(clear, clear);
+        return;
+      } catch { clear(); }
+    }
+    applyNavigation();
+  };
   if (view !== 'replay' && typeof cancelReplayFullscreenEntry === 'function') {
     cancelReplayFullscreenEntry();
     if (document.fullscreenElement === $('view-replay')) {
       void leaveReplayFullscreen().then(left => {
         if (generation !== navigate.generation) return;
-        if (left) applyNavigation();
+        if (left) presentNavigation();
         else notify('无法退出全屏，请先退出全屏再切换页面。', true);
       });
       return;
     }
   }
-  applyNavigation();
+  presentNavigation();
 }
 
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.view)));
@@ -971,7 +988,15 @@ function syncReplayToggle() {
   button.setAttribute('aria-label', playbackLabel); button.title = playbackLabel;
   $('playback-toggle-label').textContent = isPlaying ? '暂停' : '播放';
   const transport = $('transport-toggle');
-  setButtonIcon(transport, isPlaying ? 'pause' : 'play', playbackLabel); transport.disabled = !visible && !state.segments.length; transport.setAttribute('aria-pressed', String(isPlaying));
+  const nextIcon = isPlaying ? 'pause' : 'play';
+  const iconChanged = Boolean(transport.dataset) && transport.dataset.icon !== nextIcon && transport.dataset.iconReady === 'true';
+  setButtonIcon(transport, nextIcon, playbackLabel);
+  if (transport.dataset) transport.dataset.icon = nextIcon;
+  if (transport.dataset) transport.dataset.iconReady = 'true';
+  transport.classList?.remove?.('icon-swap');
+  const iconMotion = iconChanged && !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (iconMotion) { if (typeof transport.offsetWidth === 'number') void transport.offsetWidth; transport.classList?.add?.('icon-swap'); }
+  transport.disabled = !visible && !state.segments.length; transport.setAttribute('aria-pressed', String(isPlaying));
   syncReplayMute(); syncPlaybackStatus();
   if (typeof syncReplayWorkbench === 'function') syncReplayWorkbench();
 }
@@ -979,7 +1004,14 @@ function syncReplayMute() {
   const video = $('replay-player'), button = $('playback-mute');
   button.hidden = video.hidden;
   button.setAttribute('aria-pressed', String(!video.muted));
-  setButtonIcon(button, video.muted ? 'volume-off' : 'volume-on', video.muted ? '开启声音' : '静音');
+  const muteIcon = video.muted ? 'volume-off' : 'volume-on';
+  const muteChanged = Boolean(button.dataset) && button.dataset.icon !== muteIcon && button.dataset.iconReady === 'true';
+  setButtonIcon(button, muteIcon, video.muted ? '开启声音' : '静音');
+  if (button.dataset) button.dataset.icon = muteIcon;
+  if (button.dataset) button.dataset.iconReady = 'true';
+  button.classList?.remove?.('icon-swap');
+  const muteMotion = muteChanged && !(typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (muteMotion) { if (typeof button.offsetWidth === 'number') void button.offsetWidth; button.classList?.add?.('icon-swap'); }
 }
 function toggleTransportPlayback() {
   if (!$('replay-player').hidden) return toggleReplayPlayback();
@@ -1322,13 +1354,29 @@ function showScrubTime(ms, gear) {
   if (gears) {
     const active = Number.isInteger(gear) ? gear : -1;
     gears.hidden = active < 0;
-    if (gears.children) [...gears.children].forEach((dot, index) => dot.classList?.toggle('active', index === active));
+    const next = String(active);
+    const changed = gears.dataset?.gear !== next;
+    if (gears.dataset) gears.dataset.gear = next;
+    if (gears.children) [...gears.children].forEach((dot, index) => {
+      const on = index === active;
+      dot.classList?.toggle('active', on);
+      if (!on) dot.classList?.remove('gear-tick');
+      else if (changed && active >= 0) {
+        dot.classList?.remove('gear-tick');
+        if (typeof dot.offsetWidth === 'number') void dot.offsetWidth;
+        dot.classList?.add('gear-tick');
+      }
+    });
   }
   clearTimeout(state.scrubFadeTimer); overlay.classList.add('visible');
 }
 function fadeScrubTime() {
   clearTimeout(state.scrubFadeTimer);
-  state.scrubFadeTimer = setTimeout(() => $('scrub-time-overlay').classList.remove('visible'), 420);
+  state.scrubFadeTimer = setTimeout(() => {
+    $('scrub-time-overlay').classList.remove('visible');
+    const gears = $('scrub-gears');
+    if (gears?.dataset) delete gears.dataset.gear;
+  }, 420);
 }
 function jumpToTimelineTime(ms, source = 'detail', options = {}) {
   const day = dateStart(state.date);

@@ -8,7 +8,11 @@ let requestActiveDismissal = null;
 
 // Route changes and platform close requests go through the same draft/pending guard.
 export function dismissActiveDialog(onDiscard) {
-  return !activeDialog?.open || requestActiveDismissal(onDiscard);
+  if (!activeDialog?.open) return true;
+  if (activeDialog.dataset) activeDialog.dataset.immediate = 'true';
+  const closed = requestActiveDismissal(onDiscard);
+  if (!closed && activeDialog?.dataset) delete activeDialog.dataset.immediate;
+  return closed;
 }
 // Keep the document fixed while any native dialog is open, including replacements.
 const backgroundDialogs = new Set();
@@ -65,8 +69,15 @@ export function createDiscardGuard(dialog, actions, error) {
     },
   };
 }
+function prefersReducedMotion() {
+  try { return window.matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  catch { return true; }
+}
 export function openDialog(title, description = '', { trackChanges = true, initialDirty = false } = {}) {
-  activeDialog?.close();
+  if (activeDialog?.open) {
+    if (activeDialog.dataset) activeDialog.dataset.replaced = 'true';
+    activeDialog.close();
+  }
   const previous = document.activeElement;
   const dialog = document.createElement('dialog'); dialog.className = 'app-dialog';
   const titleId = `dialog-title-${++nextDialogId}`;
@@ -101,7 +112,7 @@ export function openDialog(title, description = '', { trackChanges = true, initi
   // the form never dismisses it, and repeated pulls never discard a draft.
   let pull = null;
   const resetPullVisual = () => {
-    delete dialog.dataset.sheetDragging;
+    if (dialog.dataset) delete dialog.dataset.sheetDragging;
     dialog.style.removeProperty('--sheet-drag-y');
   };
   head.addEventListener('pointerdown', event => {
@@ -124,8 +135,8 @@ export function openDialog(title, description = '', { trackChanges = true, initi
     if (pull?.id !== event.pointerId) return;
     const vertical = event.clientY - pull.y, horizontal = Math.abs(event.clientX - pull.x);
     pull = null;
-    resetPullVisual();
-    if (vertical >= 64 && vertical > horizontal * 2) requestDismissal();
+    const dismiss = vertical >= 64 && vertical > horizontal * 2;
+    if (!dismiss || !requestDismissal()) resetPullVisual();
   });
   head.addEventListener('pointercancel', () => { pull = null; resetPullVisual(); });
   head.addEventListener('lostpointercapture', () => { pull = null; resetPullVisual(); });
@@ -140,6 +151,31 @@ export function openDialog(title, description = '', { trackChanges = true, initi
     if (previous?.isConnected) previous.focus({ preventScroll: true });
     else document.querySelector('[data-view][aria-current="page"]')?.focus({ preventScroll: true });
   });
+  const nativeClose = dialog.close.bind(dialog);
+  let closing = false;
+  dialog.close = () => {
+    if (!dialog.open) return;
+    const immediate = dialog.dataset?.replaced === 'true' || dialog.dataset?.immediate === 'true' || prefersReducedMotion() || typeof window.setTimeout !== 'function';
+    if (immediate) { closing = true; nativeClose(); return; }
+    if (closing) return;
+    closing = true;
+    if (dialog.dataset) { delete dialog.dataset.sheetDragging; dialog.dataset.closing = 'true'; }
+    let finished = false;
+    const finish = () => { if (finished) return; finished = true; if (dialog.open) nativeClose(); };
+    const mobile = (() => { try { return window.matchMedia('(max-width: 600px)').matches; } catch { return false; } })();
+    const timer = window.setTimeout(finish, mobile ? 240 : 160);
+    const onEnd = event => {
+      if (event.target !== dialog) return;
+      const name = event.animationName || event.propertyName || '';
+      if (name && !/transform|opacity|motion-/.test(name)) return;
+      window.clearTimeout(timer);
+      dialog.removeEventListener('animationend', onEnd);
+      dialog.removeEventListener('transitionend', onEnd);
+      finish();
+    };
+    dialog.addEventListener('animationend', onEnd);
+    dialog.addEventListener('transitionend', onEnd);
+  };
   activeDialog = dialog;
   requestActiveDismissal = requestDismissal;
   try { dialog.showModal(); heading.focus({ preventScroll: true }); }
