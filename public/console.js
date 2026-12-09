@@ -2951,9 +2951,23 @@ function renameOutput(file) {
     if (newName === file.filename) { sheet.close(); return; }
     sheet.error.textContent = ''; sheet.setPending(true); save.textContent = '正在保存…';
     try {
-      await api(`/console/api/outputs/${file.id}`, { method: 'PUT', body: body({ newName }) });
-      pendingOutputRename = { key: String(file.fileKey || file.id) };
-      file.filename = newName; renderOutputs(); sheet.close(); notify('文件名已更新。');
+      const result = await api(`/console/api/outputs/${file.id}`, { method: 'PUT', body: body({ newName }) });
+      const key = String(file.fileKey || file.id);
+      const list = typeof state !== 'undefined' && Array.isArray(state.outputs) ? state.outputs : null;
+      const index = list ? list.findIndex(item => String(item.fileKey || item.id) === key || item.id === file.id) : -1;
+      const current = index >= 0 ? list[index] : file;
+      const bytes = result?.relativePath ? new TextEncoder().encode(result.relativePath) : null;
+      let derivedId = '';
+      if (bytes) { let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte); derivedId = btoa(binary).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, ''); }
+      const nextId = result?.id || derivedId || current.id;
+      const next = { ...current, filename: result?.filename || newName, id: nextId,
+        relativePath: result?.relativePath || current.relativePath, fileKey: result?.fileKey || current.fileKey,
+        streamUrl: result?.streamUrl || `/console/api/outputs/${nextId}/stream`,
+        thumbnailUrl: result?.thumbnailUrl || (current.thumbnailUrl == null ? current.thumbnailUrl : `/console/api/outputs/${nextId}/thumbnail`) };
+      if (index >= 0) list[index] = next;
+      Object.assign(file, next);
+      pendingOutputRename = { key: String(next.fileKey || next.id) };
+      renderOutputs(); sheet.close(); notify('文件名已更新。');
       refreshOutputs().catch(() => notify('名称已保存，列表同步失败，请刷新列表。', true));
     } catch (error) { sheet.setPending(false); save.textContent = '保存'; sheet.error.textContent = error.message; input.focus(); refreshOutputs().catch(() => {}); }
   });

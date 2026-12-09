@@ -3,10 +3,16 @@ import assert from 'node:assert/strict';
 import { createPrecisionTimeline } from '../public/precision-timeline.js';
 
 function fixture({ time = 43_200_000, start = 0, end = 86_399_000, width = 360, clientWidth = width } = {}) {
-  const listeners = new Map(), events = [], commits = [], captures = new Set();
+  const listeners = new Map(), windowListeners = new Map(), events = [], commits = [], captures = new Set();
   let context = 'camera-a/day-a', span = 86_400_000;
+  const view = {
+    addEventListener(name, fn) { const list = windowListeners.get(name) || []; list.push(fn); windowListeners.set(name, list); },
+    removeEventListener(name, fn) { const list = (windowListeners.get(name) || []).filter(item => item !== fn); if (list.length) windowListeners.set(name, list); else windowListeners.delete(name); },
+  };
   const element = {
     clientWidth,
+    ownerDocument: { defaultView: view },
+    contains(node) { return node === element; },
     addEventListener(name, fn) { listeners.set(name, fn); },
     removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name); },
     getBoundingClientRect: () => ({ left: 10, width }),
@@ -21,17 +27,57 @@ function fixture({ time = 43_200_000, start = 0, end = 86_399_000, width = 360, 
     onCommit(value) { commits.push(value); },
     onCancel(data) { if (data.restore) time = data.time; events.push({ type: 'cancel', ...data }); },
   });
+  const makeEvent = data => ({ pointerId: 1, button: 0, isPrimary: true, clientX: 10 + width / 2, clientY: 400,
+    prevented: false, preventDefault() { this.prevented = true; }, ...data });
   const emit = (name, data = {}) => {
-    const event = { pointerId: 1, button: 0, isPrimary: true, clientX: 10 + width / 2, clientY: 400,
-      prevented: false, preventDefault() { this.prevented = true; }, ...data };
+    const event = makeEvent(data);
     listeners.get(name)?.(event); return event;
   };
-  return { api, emit, events, commits, captures, listeners, time: () => time,
+  const emitWindow = (name, data = {}) => {
+    const event = makeEvent(data);
+    for (const fn of windowListeners.get(name) || []) fn(event);
+    return event;
+  };
+  return { api, emit, emitWindow, events, commits, captures, listeners, windowListeners, time: () => time,
     setSpan: value => span = value, setContext: value => context = value, setTime: value => time = value };
 }
 
 const settle = () => Promise.resolve();
 const dayDelta = (dx, width, rate = 1) => dx * (86_400_000 / width) * rate;
+
+test('尺外松手清掉未捕获手势，再次点按使用新的按下位置', async () => {
+  const h = fixture();
+  h.emit('pointerdown', { clientX: 100 });
+  const outside = h.emitWindow('pointerup', { clientX: 400, clientY: 400, target: {} });
+  await settle();
+  assert.equal(outside.prevented, false);
+  assert.equal(h.commits.length, 0);
+  assert.equal(h.events.length, 0);
+  h.emit('pointerdown', { clientX: 280 });
+  h.emit('pointerup', { clientX: 280 });
+  await settle();
+  assert.deepEqual(h.commits, [64_800_000]);
+});
+
+test('错过松手时下一次按下替换旧手势，不会提交上一次的位置', async () => {
+  const h = fixture();
+  h.emit('pointerdown', { clientX: 100 });
+  h.emit('pointerdown', { clientX: 280 });
+  h.emit('pointerup', { clientX: 280 });
+  await settle();
+  assert.deepEqual(h.commits, [64_800_000]);
+});
+
+test('窗口上的竖滑仍不拦截页面，也不提交', async () => {
+  const h = fixture();
+  h.emit('pointerdown');
+  const moved = h.emitWindow('pointermove', { clientX: 192, clientY: 460, target: {} });
+  h.emitWindow('pointerup', { clientX: 192, clientY: 460, target: {} });
+  await settle();
+  assert.equal(moved.prevented, false);
+  assert.equal(h.commits.length, 0);
+  assert.equal(h.events.length, 0);
+});
 
 test('全天点按按00–24的绝对位置定位，1px抖动和松手坐标不会改写候选', async () => {
   const h = fixture(); h.emit('pointerdown', { clientX: 100 });
