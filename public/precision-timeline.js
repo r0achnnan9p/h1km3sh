@@ -1,7 +1,26 @@
 const DAY_MS = 86_400_000;
+// Visual distance from the grab, in unscaled CSS pixels. Near the ruler is
+// full-day speed; each step away halves that, and the last step is seconds.
+const GEAR_DISTANCE = [28, 64, 108];
+const FINE_PX_PER_SECOND = 10;
 
-// One captured ruler: the full day selects an absolute time, local windows move
-// beneath a fixed centre. The caller owns media, marks and recording I/O.
+function gearIndex(distance) {
+  if (distance < GEAR_DISTANCE[0]) return 0;
+  if (distance < GEAR_DISTANCE[1]) return 1;
+  if (distance < GEAR_DISTANCE[2]) return 2;
+  return 3;
+}
+
+function gearRate(gear, width) {
+  if (gear <= 0) return 1;
+  if (gear === 1) return 0.5;
+  if (gear === 2) return 0.25;
+  return (1000 / FINE_PX_PER_SECOND) / (DAY_MS / width);
+}
+
+// One full-day ruler. A tap seeks to the pressed position. A horizontal drag
+// accumulates from the time at press, and vertical distance only changes the
+// rate. Changing rate re-anchors the current time so the playhead does not jump.
 export function createPrecisionTimeline({ element, getTime, getBounds, getSpan = () => DAY_MS, getContext, onStart, onMove, onCommit, onCancel, onError = () => {} }) {
   let gesture = null, pendingCommit = null, sequence = 0, destroyed = false;
   const snap = value => {
@@ -17,56 +36,66 @@ export function createPrecisionTimeline({ element, getTime, getBounds, getSpan =
     release(previous);
     if (previous.started) onCancel({ restore: restore && currentContext(previous), time: previous.original });
   }
+  function gearFor(current, event) {
+    const scale = current.scale || 1;
+    return gearIndex(Math.abs(event.clientY - current.y) / scale);
+  }
   function preview(current, raw) {
     if (!current.started) { current.started = true; onStart(); }
     current.time = snap(raw);
-    onMove({ time: current.time, span: current.span });
+    onMove({ time: current.time, span: current.span, gear: current.gear });
+  }
+  function scrub(current, event) {
+    const gear = gearFor(current, event);
+    if (gear !== current.gear) {
+      current.anchorTime = current.time;
+      current.anchorX = event.clientX;
+      current.gear = gear;
+    }
+    const raw = current.anchorTime + (event.clientX - current.anchorX) * (DAY_MS / current.width) * gearRate(current.gear, current.width);
+    preview(current, raw);
+  }
+  function verticalScroll(current, event) {
+    if (current.claimed || !Number.isFinite(event.clientY)) return false;
+    const dx = event.clientX - current.x, dy = event.clientY - current.y;
+    return Math.abs(dy) >= 8 * current.scale && Math.abs(dy) > Math.abs(dx);
   }
   function down(event) {
     if (destroyed || gesture || event.isPrimary === false || event.button != null && event.button !== 0) return;
     const rect = element.getBoundingClientRect(), span = getSpan(), time = getTime();
     if (!(rect.width > 0) || !Number.isFinite(span) || span <= 0 || !Number.isFinite(time) || !Number.isFinite(event.clientX)) return;
-    const { start, end } = getBounds();
-    const relative = span !== DAY_MS;
-    const touched = relative ? time - span / 2 + (event.clientX - rect.left) / rect.width * span : start + (event.clientX - rect.left) / rect.width * DAY_MS;
-    // Empty padding keeps the needle centred at midnight/now, but is not a
-    // second date or future recording that a user can select.
-    if (relative && (touched < start || touched > end)) return;
+    const { start } = getBounds();
+    const touched = start + (event.clientX - rect.left) / rect.width * DAY_MS;
     if (pendingCommit) cancel({ restore: false });
     sequence++;
-    gesture = { id: event.pointerId, context: getContext(), original: time, time: snap(time), span, relative,
-      x: event.clientX, y: event.clientY, left: rect.left, width: rect.width,
-      scale: rect.width / (element.clientWidth || rect.width), pressedTime: snap(touched), moved: false, started: false };
-    try { element.setPointerCapture?.(event.pointerId); } catch { gesture = null; return; }
-    event.preventDefault();
+    gesture = { id: event.pointerId, context: getContext(), original: time, time: snap(time), span,
+      x: event.clientX, y: Number.isFinite(event.clientY) ? event.clientY : 0, left: rect.left, width: rect.width,
+      scale: rect.width / (element.clientWidth || rect.width), pressedTime: snap(touched),
+      anchorTime: time, anchorX: event.clientX, gear: 0, claimed: false, started: false };
   }
   function move(event) {
     const current = gesture; if (!current || current.id !== event.pointerId || !Number.isFinite(event.clientX)) return;
     if (!currentContext(current)) { cancel({ restore: false }); return; }
-    const dx = event.clientX - current.x, dy = event.clientY - current.y;
-    if (!current.moved) {
-      // Vertical movement no longer changes scale or selects another time.
-      if (Math.abs(dy) >= 8 * current.scale && Math.abs(dy) > Math.abs(dx)) { cancel(); return; }
-      if (Math.abs(dx) < 6 * current.scale) return;
-      current.moved = true;
+    if (!current.claimed) {
+      if (verticalScroll(current, event)) { cancel(); return; }
+      const dx = event.clientX - current.x, dy = Number.isFinite(event.clientY) ? event.clientY - current.y : 0;
+      if (Math.abs(dx) < 6 * current.scale || Math.abs(dx) < Math.abs(dy)) return;
+      current.claimed = true;
+      current.anchorTime = current.original;
+      current.anchorX = current.x;
+      current.gear = gearFor(current, event);
+      try { element.setPointerCapture?.(event.pointerId); } catch { /* mouse events still arrive without capture */ }
     }
-    // Always use total displacement from this grab. Rounding each event's small
-    // delta would discard slow movement, and a new grab must not jump to its x.
-    const raw = current.relative ? current.original - dx * current.span / current.width
-      : getBounds().start + (event.clientX - current.left) / current.width * DAY_MS;
-    preview(current, raw); event.preventDefault();
+    scrub(current, event);
+    event.preventDefault();
   }
   function up(event) {
     const current = gesture; if (!current || current.id !== event.pointerId) return;
     if (!currentContext(current)) { cancel({ restore: false }); return; }
-    if (!current.moved) {
-      const dx = event.clientX - current.x, dy = event.clientY - current.y;
-      if (Math.abs(dy) >= 8 * current.scale && Math.abs(dy) > Math.abs(dx)) { cancel(); return; }
+    if (!current.claimed) {
+      if (verticalScroll(current, event)) { cancel(); return; }
+      preview(current, current.pressedTime);
     }
-    // A local tap is only a grip, never an absolute jump. A day tap uses the
-    // initial press; every drag commits exactly its last visible whole second.
-    if (!current.moved && current.relative) { gesture = null; release(current); event.preventDefault(); return; }
-    if (!current.moved) preview(current, current.pressedTime);
     const time = current.time;
     gesture = null; pendingCommit = current; release(current); event.preventDefault();
     const version = sequence;

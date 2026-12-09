@@ -24,7 +24,7 @@ const success = (res, value = {}) => res.json({ success: true, ...value });
 const failure = (res, status, error, extra = {}) => res.status(status).json({ success: false, error, ...extra });
 
 function output(id, filename, minutesAgo = 0, extra = {}) {
-  return { id, filename, size: 364148, durationSeconds: 612.4, modifiedAt: new Date(Date.now() - minutesAgo * 60000).toISOString(), streamUrl: `/console/api/outputs/${id}/stream`, thumbnailUrl: `/console/api/outputs/${id}/thumbnail`, busy: false, ...extra };
+  return { id, fileKey: id, filename, size: 364148, durationSeconds: 612.4, modifiedAt: new Date(Date.now() - minutesAgo * 60000).toISOString(), streamUrl: `/console/api/outputs/${id}/stream`, thumbnailUrl: `/console/api/outputs/${id}/thumbnail`, busy: false, ...extra };
 }
 function initialState(scenario, { missingCover = false, readySettings = false, manyTasks = false } = {}) {
   const empty = scenario === 'empty', date = dateToday();
@@ -272,8 +272,17 @@ export function createConsoleFixture({ mediaPath = MEDIA, taskStepMs = 1000, ver
     const name = String(req.body?.newName || '').trim();
     if (!name || /[\\/\x00-\x1f]/.test(name) || !/\.mp4$/i.test(name)) return failure(res, 400, '请填写有效的 MP4 文件名。');
     if (req.fixture.outputs.some(item => item !== req.output && item.filename === name)) return failure(res, 409, '已有同名成片。');
-    req.fixture.uploads.filter(job => job.outputId === req.output.id && job.archivedAt).forEach(job => { job.filename = name; });
-    req.output.filename = name; success(res, { filename: name }); emit(req.fixture);
+    const nextId = outputId(name);
+    if (!req.output.fileKey) req.output.fileKey = req.output.id;
+    req.fixture.uploads.filter(job => job.outputId === req.output.id).forEach(job => {
+      if (job.archivedAt) job.filename = name;
+      job.outputId = nextId;
+    });
+    req.output.id = nextId;
+    req.output.filename = name;
+    req.output.streamUrl = `/console/api/outputs/${nextId}/stream`;
+    req.output.thumbnailUrl = `/console/api/outputs/${nextId}/thumbnail`;
+    success(res, { filename: name, id: nextId, fileKey: req.output.fileKey }); emit(req.fixture);
   });
   app.delete('/console/api/outputs/:id', findOutput, (req, res) => { req.fixture.outputs = req.fixture.outputs.filter(item => item !== req.output); success(res); emit(req.fixture); });
   app.post('/console/api/outputs/:id/recover-rename', findOutput, (req, res) => { req.output.renamePending = false; success(res, { outputs: req.fixture.outputs }); });

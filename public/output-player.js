@@ -1,4 +1,6 @@
 // Keep these nodes attached when refreshing the library so a playing video is not restarted.
+function playerKey(file) { return String(file?.fileKey || file?.id); }
+
 export function createOutputPlayers({ document = globalThis.document, resolveUrl = value => value, onNotice = () => {}, onPlay = () => {}, onOpen = null } = {}) {
   const entries = new Map();
   const pauseAll = except => { for (const entry of entries.values()) if (entry.element !== except) entry.pause(); };
@@ -169,11 +171,14 @@ export function createOutputPlayers({ document = globalThis.document, resolveUrl
       thumbnail.removeAttribute('src'); video.pause(); video.removeAttribute('src'); video.load(); element.remove();
     }
     update(file); setPhase('idle');
-    return { element, pause, update, destroy };
+    return { element, pause, update, destroy, owns(id) {
+      const key = String(id);
+      return key === playerKey(currentFile) || key === String(currentFile.id);
+    } };
   }
   return {
     get(file) {
-      const key = String(file.id);
+      const key = playerKey(file);
       if (!entries.has(key)) entries.set(key, create(file));
       else entries.get(key).update(file);
       return entries.get(key).element;
@@ -182,7 +187,7 @@ export function createOutputPlayers({ document = globalThis.document, resolveUrl
       const keep = new Set(Array.from(ids, String));
       for (const [id, entry] of entries) if (!keep.has(id)) { entry.destroy(); entries.delete(id); }
     },
-    pause(id) { entries.get(String(id))?.pause(); },
+    pause(id) { for (const entry of entries.values()) if (entry.owns(id)) entry.pause(); },
     pauseAll() { pauseAll(); },
     destroy() { for (const entry of entries.values()) entry.destroy(); entries.clear(); },
   };

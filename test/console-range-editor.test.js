@@ -43,17 +43,18 @@ test('manual short range reveals both markers without seeking or changing live p
   const h = harness(); h.inputs[0].value = '214025'; h.inputs[1].value = '214035'; h.apply();
   assert.equal(h.sheet.title, '编辑选段'); assert.equal(h.sheet.description, '2026-10-01'); assert.equal(h.sheet.closed, true);
   assert.equal(h.state.outMs - h.state.inMs, 10000); assert.equal(h.state.timelineSpanSeconds, 3600);
-  assert.ok(h.state.inMs >= h.state.timelineStartMs && h.state.outMs <= h.state.timelineStartMs + 3600000);
+  assert.equal(h.state.timelineStartMs, h.day);
+  assert.ok(h.state.inMs >= h.day && h.state.outMs <= h.day + 86_400_000);
   assert.equal(h.state.previewMode, 'live'); assert.equal(h.state.cursorMs, h.day); assert.equal(h.state.playRequestId, 7); assert.equal(h.state.playbackAutoplay, true);
   assert.match(h.inputs[0].options.placeholder, /2140.*214025/);
 });
 
-test('long, whole-day and day-end ranges retain exact boundaries while keeping the one-hour viewport centred with at most half-hour padding', () => {
+test('long, whole-day and day-end ranges retain exact boundaries on the fixed full-day ruler', () => {
   for (const [start, end, seconds] of [['201500', '222100', 7560], ['0000', '240000', 86400], ['235950', '240000', 10]]) {
     const h = harness(); h.inputs[0].value = start; h.inputs[1].value = end; h.apply();
     assert.equal(h.state.outMs - h.state.inMs, seconds * 1000); assert.equal(h.state.timelineSpanSeconds, 3600);
-    assert.ok(h.state.timelineStartMs >= h.day - 1800000 && h.state.timelineStartMs + 3600000 <= h.day + 88200000);
-    assert.ok(h.state.inMs >= h.state.timelineStartMs && h.state.inMs <= h.state.timelineStartMs + 3600000);
+    assert.equal(h.state.timelineStartMs, h.day);
+    assert.ok(h.state.inMs >= h.day && h.state.inMs <= h.day + 86_400_000);
   }
 });
 

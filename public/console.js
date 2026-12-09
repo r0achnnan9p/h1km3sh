@@ -44,8 +44,6 @@ for (const event of ['resize', 'orientationchange', 'pageshow']) window.addEvent
 for (const event of ['resize', 'scroll']) window.visualViewport?.addEventListener(event, scheduleStandaloneViewport);
 document.addEventListener('fullscreenchange', scheduleStandaloneViewport);
 
-// Visible ruler windows (seconds), ordered from the whole day to one-second ticks.
-const TIMELINE_SPANS = [86400, 3600, 300, 30];
 const DEFAULT_TIMELINE_SPAN_SECONDS = 86400;
 const APP_BASE_PATH = new URL('.', import.meta.url).pathname.replace(/\/$/, '');
 const appPath = value => `${APP_BASE_PATH}${value.startsWith('/') ? value : `/${value}`}`;
@@ -282,7 +280,11 @@ function navigate(view, updateHistory = true) {
     const changedView = document.body.dataset.view !== view;
     document.body.dataset.view = view;
     if (updateHistory && location.hash !== `#${view}`) history.pushState(null, '', `#${view}`);
-    if (view !== 'replay') clearReplay();
+    if (view !== 'replay') {
+      clearReplay();
+      clearTimeout(state.scrubFadeTimer);
+      $('scrub-time-overlay')?.classList.remove('visible');
+    }
     if (view !== 'library') outputPlayers.pauseAll();
     document.querySelectorAll('[data-panel]').forEach(panel => panel.classList.toggle('active', panel.dataset.panel === view));
     if (view === 'tasks' && typeof taskFeeds !== 'undefined') {
@@ -433,7 +435,7 @@ function fillCameras(cameras) {
     state.selectedCamera = '';
     const option = document.createElement('option'); option.value = ''; option.textContent = '暂未发现录像通道'; select.append(option); select.disabled = true;
     if (state.playbackSource === 'mediamtx') {
-      updatePreviewPlaceholder('尚未发现镜头', '可在设置中检查录像来源');
+      updatePreviewPlaceholder('尚未发现镜头', '');
       setPlaybackNotice('尚未发现 MediaMTX 通道，请检查录像目录或 MediaMTX API 连接。', true);
     }
     return;
@@ -637,13 +639,8 @@ function syncReplayWorkbench() {
   button.hidden = false;
 }
 function timelineWindow() {
-  const day = dateStart(state.date), span = (state.timelineSpanSeconds || 86400) * 1000;
-  if (span === 86_400_000) return { start: day, end: day + span, span };
-  // Pad the first/last half span so midnight and the latest second can still
-  // sit under the fixed centre needle. Out-of-day/future padding is not seekable.
-  const center = clampTimelineCenter((state.timelineStartMs ?? day - span / 2) + span / 2);
-  const start = center - span / 2;
-  return { start, end: start + span, span };
+  const day = dateStart(state.date), span = 86_400_000;
+  return { start: day, end: day + span, span };
 }
 // Keep a full hour even just after midnight; future timestamps remain unselectable.
 function timelineLimit() {
@@ -706,8 +703,8 @@ function renderOverview() {
   const cursor = $('overview-cursor');
   cursor.hidden = state.previewMode === 'live' || state.cursorMs === null || state.cursorMs < day || state.cursorMs >= dayEnd;
   if (!cursor.hidden) cursor.style.left = `${timelinePercent(state.cursorMs, viewStart, span)}%`;
-  track.dataset.relative = String(span !== 86_400_000);
-  track.setAttribute('aria-label', `${span === 86_400_000 ? '全天时间尺，00:00至24:00，点按或拖动粗选' : `中心时间尺，可见${span / 1000}秒，左右拖动定位`}；左右键微调1秒，Shift微调10秒`);
+  track.dataset.relative = 'false';
+  track.setAttribute('aria-label', '全天时间尺，00:00至24:00，点按粗选，按住拖动定位；左右键微调1秒，Shift微调10秒');
   track.setAttribute('aria-valuemin', '0');
   track.setAttribute('aria-valuemax', String(Math.max(0, Math.min(86399, Math.floor((limit - day) / 1000)))));
   track.setAttribute('aria-valuenow', String(Math.round(daySeconds(state.cursorMs ?? day))));
@@ -728,30 +725,9 @@ function updateTimelineLabels() {
   $('skip-forward').disabled = state.previewMode === 'live' || !hasRecordings;
   $('fine-back').disabled = $('fine-forward').disabled = state.previewMode === 'live' || !hasRecordings;
 }
-function setTimelineWindow(centerMs) {
-  const span = timelineWindow().span;
-  state.timelineStartMs = span === 86_400_000 ? dateStart(state.date) : clampTimelineCenter(centerMs) - span / 2;
+function setTimelineWindow() {
+  state.timelineStartMs = dateStart(state.date);
   renderTimeline();
-}
-function setTimelineSpan(seconds) {
-  if (!TIMELINE_SPANS.includes(seconds) || state.timelineSpanSeconds === seconds) return;
-  // Cancel both active and released-but-uncommitted ruler work before changing scale.
-  precisionTimeline?.cancel();
-  const view = timelineWindow(), center = state.cursorMs ?? view.start + view.span / 2;
-  state.timelineSpanSeconds = seconds;
-  setTimelineWindow(center);
-  syncTimelineZoomButtons();
-}
-function syncTimelineZoomButtons() {
-  let activeIndex = 0;
-  const spanButtons = [...document.querySelectorAll('[data-timeline-span]')];
-  spanButtons.forEach((button, index) => {
-    const active = Number(button.dataset.timelineSpan) === state.timelineSpanSeconds;
-    if (active) activeIndex = index;
-    button.setAttribute('aria-pressed', String(active)); button.classList.toggle('active', active);
-  });
-  const switchHost = spanButtons[0]?.parentElement;
-  if (switchHost?.style) switchHost.style.setProperty('--seg-index', String(activeIndex));
 }
 function renderTimeline() {
   const timeline = $('timeline'); timeline.querySelectorAll('.segment').forEach(node => node.remove());
@@ -764,7 +740,7 @@ function renderTimeline() {
   }
   empty.textContent = !state.segments.length
     ? state.playbackSource === 'mediamtx' ? 'MediaMTX 这一天没有录像；可切换到「海康 DVR 回放」查询。' : '海康 DVR 这一天没有录像区段。'
-    : '当前时间范围内没有录像；切到全天选择其他时段';
+    : '当前时间范围内没有录像。';
   empty.hidden = visibleCount > 0;
   renderOverview(); updateTimelineLabels();
   updateCursor(); updateSelection();
@@ -781,14 +757,14 @@ async function loadSegments({ preserveRange = false, keepLive = false } = {}) {
   if (state.playbackSource === 'dvr' && (!$('dvr-select').value || !$('dvr-channel').value)) {
     state.segmentRequestId++; clearReplay(); state.segments = []; state.cursorMs = null; renderTimeline();
     $('timeline').querySelector('.timeline-empty').textContent = '先选择录像机和通道'; $('timeline').querySelector('.timeline-empty').hidden = false;
-    updatePreviewPlaceholder('尚未选择通道', '选择录像机和通道以查看回放');
+    updatePreviewPlaceholder('尚未选择通道', '');
     setPlaybackNotice('选择录像机和通道后，才能查询海康 DVR 录像。', true); return;
   }
   $('retry-recordings').hidden = true;
   const requestId = ++state.segmentRequestId;
   const preferredCursor = preserveRange ? state.inMs ?? state.cursorMs : null;
   // Mark the query before clearing footage so an existing workbench stays up until the day is known to be empty.
-  updatePreviewPlaceholder('正在查询录像', '正在读取所选日期的录像时段');
+  updatePreviewPlaceholder('正在查询录像', '');
   if (!(keepLive && state.previewMode === 'live')) clearReplay();
   state.segments = []; state.cursorMs = null; state.timelineStartMs = dateStart(state.date);
   if (!preserveRange) clearMarkedRange();
@@ -799,7 +775,7 @@ async function loadSegments({ preserveRange = false, keepLive = false } = {}) {
     ? `/console/api/dvrs/${encodeURIComponent($('dvr-select').value)}/segments?${new URLSearchParams({ date: state.date, channel: $('dvr-channel').value })}`
     : `/console/api/playback/${encodeURIComponent(state.selectedCamera)}/segments?${query}`;
   let data; const loadButton = $('load-recordings'); loadButton.disabled = true; loadButton.textContent = '正在查询…';
-  try { data = await api(path); } catch (error) { if (requestId === state.segmentRequestId) { const empty = $('timeline').querySelector('.timeline-empty'); updatePreviewPlaceholder('录像列表读取失败', '使用下方的重试按钮重新载入'); empty.textContent = '读取失败，请重试。'; empty.hidden = false; $('retry-recordings').hidden = false; } throw error; }
+  try { data = await api(path); } catch (error) { if (requestId === state.segmentRequestId) { const empty = $('timeline').querySelector('.timeline-empty'); updatePreviewPlaceholder('录像列表读取失败', ''); empty.textContent = '读取失败，请重试。'; empty.hidden = false; $('retry-recordings').hidden = false; } throw error; }
   finally { if (requestId === state.segmentRequestId) { loadButton.disabled = false; loadButton.textContent = '载入录像 ↻'; } }
   if (requestId !== state.segmentRequestId) return;
   state.segments = (data.segments || []).slice().sort((a, b) => segmentBounds(a).start - segmentBounds(b).start);
@@ -808,8 +784,8 @@ async function loadSegments({ preserveRange = false, keepLive = false } = {}) {
   });
   state.cursorMs = preferredSegment ? preferredCursor : state.segments.length ? segmentBounds(state.segments[0]).start : dateStart(state.date);
   if (state.cursorMs !== null) setTimelineWindow(state.cursorMs); else renderTimeline();
-  if (state.segments.length) updatePreviewPlaceholder('录像已就绪', '点播放开始回看，或在时间尺上选择位置');
-  else updatePreviewPlaceholder('这一天没有录像', '可以切换日期或镜头');
+  if (state.segments.length) updatePreviewPlaceholder('', '');
+  else updatePreviewPlaceholder('这一天没有录像', '');
   const emptyNotice = !state.segments.length && typeof data.notice === 'string' ? data.notice : '';
   if (emptyNotice) $('timeline').querySelector('.timeline-empty').textContent = emptyNotice;
   setPlaybackNotice(emptyNotice || (state.segments.length
@@ -895,11 +871,9 @@ function updateSelection() {
   function replaySelectionCue({ needsChannel = false, canMark = true, inMs = null, outMs = null } = {}) {
     if (needsChannel) return { text: '先选择录像机和通道。', tone: '' };
     if (!canMark) return { text: '', tone: '' };
-    if (inMs === null && outMs === null) return { text: '先标记入点，再标记出点。', tone: '' };
-    if (inMs === null) return { text: '再标记入点即可导出。', tone: '' };
-    if (outMs === null) return { text: '再标记出点即可导出。', tone: '' };
-    if (!(outMs > inMs)) return { text: '出点需要晚于入点。', tone: 'warning' };
-    return { text: '', tone: 'ready' };
+    if (inMs !== null && outMs !== null && !(outMs > inMs)) return { text: '出点需要晚于入点。', tone: 'warning' };
+    if (inMs !== null && outMs !== null) return { text: '', tone: 'ready' };
+    return { text: '', tone: '' };
   }
   const cue = replaySelectionCue({ needsChannel: state.playbackSource === 'dvr' && !hasPlaybackSelection(), canMark: (state.segments?.length ?? 0) > 0 && state.previewMode !== 'live' && state.playBounds?.sdkTimingUnknown !== true, inMs, outMs });
   exportButton.title = cue.tone === 'ready' ? '导出当前入点到出点' : cue.text;
@@ -1316,7 +1290,7 @@ function setupPrecisionTimeline() {
     element: $('timeline-overview'),
     getTime: () => state.segments.length ? state.cursorMs ?? dateStart(state.date) : NaN,
     getBounds: () => ({ start: dateStart(state.date), end: Math.min(timelineLimit(), dateStart(state.date) + 86_399_000) }),
-    getSpan: () => (state.timelineSpanSeconds || DEFAULT_TIMELINE_SPAN_SECONDS) * 1000,
+    getSpan: () => 86_400_000,
     getContext: () => JSON.stringify([consoleSession, state.playbackSource, state.selectedCamera, $('dvr-select').value, $('dvr-channel').value, state.date]),
     onStart: () => {
       // Ruler gestures own only the candidate position, never the marked range.
@@ -1324,9 +1298,9 @@ function setupPrecisionTimeline() {
       state.dragging = true; $('timeline-overview').dataset.dragging = 'true';
       const video = $('replay-player'); if (!video.hidden && !video.paused) video.pause();
     },
-    onMove: ({ time }) => {
+    onMove: ({ time, gear }) => {
       state.cursorMs = time;
-      setTimelineWindow(time); showScrubTime(time);
+      setTimelineWindow(time); showScrubTime(time, gear);
     },
     onCommit: async time => {
       snapshot = null; finish(); await jumpToTimelineTime(time, 'overview', { autoplay: false });
@@ -1340,10 +1314,16 @@ function setupPrecisionTimeline() {
   window.addEventListener('resize', () => precisionTimeline.cancel());
   for (const id of ['playback-source', 'camera-select', 'dvr-select', 'dvr-channel', 'date-select']) $(id).addEventListener('change', () => precisionTimeline.cancel({ restore: false }));
 }
-function showScrubTime(ms, context = '') {
+function showScrubTime(ms, gear) {
   const overlay = $('scrub-time-overlay'), fullTime = wallTime(ms);
   $('scrub-time-value').textContent = fullTime.slice(11);
   $('scrub-date-value').textContent = fullTime.slice(0, 10);
+  const gears = $('scrub-gears');
+  if (gears) {
+    const active = Number.isInteger(gear) ? gear : -1;
+    gears.hidden = active < 0;
+    if (gears.children) [...gears.children].forEach((dot, index) => dot.classList?.toggle('active', index === active));
+  }
   clearTimeout(state.scrubFadeTimer); overlay.classList.add('visible');
 }
 function fadeScrubTime() {
@@ -1665,13 +1645,11 @@ document.addEventListener('keydown', event => {
   const playback = event.code === 'Space' && !$('replay-player').hidden;
   const shortcuts = { KeyI: 'mark-in', KeyO: 'mark-out', KeyF: 'replay-fullscreen', KeyM: 'playback-mute', Escape: 'clear-marks' };
   const button = shortcuts[event.code];
-  const span = { Digit1: 86400, Digit2: 3600, Digit3: 300, Digit4: 30 }[event.code];
-  if (!playback && !button && !span) return;
-  if (editorIdle && (span || button === 'mark-in' || button === 'mark-out' || button === 'clear-marks' || button === 'replay-fullscreen' || button === 'playback-mute')) return;
+  if (!playback && !button) return;
+  if (editorIdle && (button === 'mark-in' || button === 'mark-out' || button === 'clear-marks' || button === 'replay-fullscreen' || button === 'playback-mute')) return;
   // One physical press produces one action; focused timeline handlers take precedence.
   event.preventDefault(); if (event.repeat) return;
   if (playback) toggleReplayPlayback();
-  else if (span) setTimelineSpan(span);
   else if (event.code === 'Escape' && (document.fullscreenElement || $('view-replay').classList?.contains('replay-expanded')
     || (typeof replayFullscreenPending !== 'undefined' && replayFullscreenPending))) void leaveReplayFullscreen();
   else if (button && !$(button).disabled) $(button).click();
@@ -1791,16 +1769,50 @@ function updateOutputSort() {
   const oldest = state.outputSort === 'oldest';
   const button = $('output-sort'); button.dataset.order = oldest ? 'oldest' : 'newest';
   setButtonIcon(button, oldest ? 'sort-oldest' : 'sort-newest', oldest ? '成片排序：最早在前，点击切换为最新在前' : '成片排序：最新在前，点击切换为最早在前');
-  const label = document.createElement('span');
-  label.textContent = oldest ? '最早在前' : '最新在前';
-  button.append(label);
 }
 function toggleOutputSort() {
   state.outputSort = state.outputSort === 'oldest' ? 'newest' : 'oldest';
   updateOutputSort(); renderOutputs();
 }
+function outputCardKey(file) { return String(file?.fileKey || file?.id || ''); }
+function findListedOutput(hint) {
+  const key = outputCardKey(hint);
+  return key ? state.outputs.find(file => outputCardKey(file) === key) || null : null;
+}
+function outputMotionReduced() {
+  try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; }
+  catch { return false; }
+}
+var pendingOutputRename = null;
+function celebrateRenamedOutput(card, before) {
+  if (!card?.classList) return;
+  const reduced = outputMotionReduced();
+  const scroller = $('library-scroll');
+  const rect = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : null;
+  const bounds = typeof scroller?.getBoundingClientRect === 'function' ? scroller.getBoundingClientRect() : null;
+  if (rect && bounds && Number.isFinite(scroller.scrollTop) && (rect.bottom < bounds.top + 4 || rect.top > bounds.bottom - 4)) {
+    const next = scroller.scrollTop + rect.top - bounds.top;
+    const maximum = scroller.scrollHeight - scroller.clientHeight;
+    scroller.scrollTop = Math.max(0, Number.isFinite(maximum) ? Math.min(next, Math.max(0, maximum)) : next);
+  }
+  const after = typeof card.getBoundingClientRect === 'function' ? card.getBoundingClientRect() : null;
+  if (!reduced && before && after && typeof card.animate === 'function') {
+    const dx = before.left - after.left, dy = before.top - after.top;
+    if (Math.hypot(dx, dy) >= 2) card.animate(
+      [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'none' }],
+      { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
+  card.classList.remove('output-renamed');
+  if (!reduced && typeof card.offsetWidth === 'number') void card.offsetWidth;
+  card.classList.add('output-renamed');
+  clearTimeout(card.renameTimer);
+  card.renameTimer = setTimeout(() => card.classList.remove('output-renamed'), 700);
+}
 function renderOutputs() {
-  outputDetail?.update(state.outputs.find(file => file.id === outputDetail.id));
+  const notice = pendingOutputRename;
+  const prior = notice ? outputCards.get(notice.key) : null;
+  const beforeRename = prior && typeof prior.getBoundingClientRect === 'function' ? prior.getBoundingClientRect() : null;
+  outputDetail?.update(findListedOutput(outputDetail));
   const list = $('output-list'); $('output-count').textContent = String(state.outputs.length);
   const count = state.outputs.length;
   const query = ($('output-search')?.value || '').trim().toLocaleLowerCase();
@@ -1808,8 +1820,8 @@ function renderOutputs() {
   const visible = state.outputs.filter(file => file.filename.toLocaleLowerCase().includes(query)).sort((a, b) => (new Date(b.modifiedAt) - new Date(a.modifiedAt)) * (oldestFirst ? -1 : 1));
   $('library-size').textContent = prettyBytes(visible.reduce((sum, file) => sum + Number(file.size || 0), 0));
   $('library-summary').textContent = query ? `匹配 ${visible.length} / ${count} 个视频` : `${count} 个视频`;
-  outputPlayers.retain(visible.map(file => file.id));
-  const keep = new Set(visible.map(file => file.id));
+  outputPlayers.retain(visible.map(outputCardKey));
+  const keep = new Set(visible.map(outputCardKey));
   for (const [id, card] of outputCards) if (!keep.has(id)) { card.remove(); outputCards.delete(id); }
   if (!outputFeed) {
     list.replaceChildren();
@@ -1822,10 +1834,16 @@ function renderOutputs() {
   // A session reset or obsolete shell must not retain duplicate cards.
   if (!outputCards.size && list.children.length) outputFeed.clear();
   for (const node of [...list.children]) if (node.className === 'output-card' && ![...outputCards.values()].includes(node)) node.remove();
-  outputFeed.update(visible);
+  outputFeed.update(visible.map(file => file.fileKey ? { ...file, taskId: file.fileKey } : file));
+  if (notice) {
+    pendingOutputRename = null;
+    const card = outputCards.get(notice.key);
+    if (card) celebrateRenamedOutput(card, beforeRename);
+  }
 }
 function makeOutputCard(file) {
-    let card = outputCards.get(file.id);
+    const key = outputCardKey(file);
+    let card = outputCards.get(key);
     if (!card) {
       card = document.createElement('article'); card.className = 'output-card';
       const top = document.createElement('div'); top.className = 'output-top'; const copy = document.createElement('div'); copy.className = 'output-copy';
@@ -1835,6 +1853,8 @@ function makeOutputCard(file) {
       const pill = document.createElement('span'); pill.className = 'tag-pill'; top.append(pill);
       const actions = document.createElement('div'); actions.className = 'output-actions';
       const rename = addButton(actions, '改名', 'quiet-button', () => renameOutput(card.outputFile));
+      const renameIcon = addOutputIconButton(actions, '改名', 'edit', () => renameOutput(card.outputFile));
+      renameIcon.classList.add('output-rename-icon');
       const recoverUpload = addButton(actions, '处理上传记录', 'secondary-button', () => navigate('tasks'));
       const recoverRename = addButton(actions, '恢复改名', 'secondary-button', () => recoverOutputRename(card.outputFile));
       const uploadButton = addOutputIconButton(actions, '上传成片', 'upload', () => {
@@ -1850,16 +1870,16 @@ function makeOutputCard(file) {
         const current = card.outputFile, sheet = openDialog('成片操作', current.filename);
         addButton(sheet.content, '删除成片', 'danger-button', () => { sheet.close(); confirmAction('删除成片？', `“${current.filename}”将永久删除，无法撤销。`, '永久删除', async () => { await api(`/console/api/outputs/${current.id}`, { method: 'DELETE' }); await refreshOutputs(); notify('成片已删除。'); }); }).disabled = current.busy;
       });
-      card.append(outputPlayers.get(file), top, actions); card.outputRefs = { name, meta, statuses, pill, rename, recoverRename, recoverUpload, download }; outputCards.set(file.id, card);
+      card.append(outputPlayers.get(file), top, actions); card.outputRefs = { name, meta, statuses, pill, rename, renameIcon, recoverRename, recoverUpload, download }; outputCards.set(key, card);
     } else outputPlayers.get(file);
     card.outputFile = file;
-    const { name, meta, statuses, pill, rename, recoverRename, recoverUpload, download } = card.outputRefs;
+    const { name, meta, statuses, pill, rename, renameIcon, recoverRename, recoverUpload, download } = card.outputRefs;
     renderOutputUploadStates(statuses, file, true);
     download.update(file);
     name.textContent = file.filename; name.title = file.filename; name.setAttribute('aria-label', `打开成片详情：${file.filename}`); meta.textContent = `${prettyBytes(file.size)} · ${new Date(file.modifiedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}`;
     recoverRename.hidden = !file.renamePending;
     recoverUpload.hidden = file.busyReason !== 'verification';
-    pill.textContent = file.renamePending ? '改名待恢复' : file.busyReason === 'verification' ? '上传待核实' : file.busyReason === 'recovery' ? '正在核对' : file.busyReason === 'upload' ? '上传中' : file.busy ? '处理中' : 'MP4'; pill.classList.toggle('busy', Boolean(file.busy)); rename.disabled = Boolean(file.busy);
+    pill.textContent = file.renamePending ? '改名待恢复' : file.busyReason === 'verification' ? '上传待核实' : file.busyReason === 'recovery' ? '正在核对' : file.busyReason === 'upload' ? '上传中' : file.busy ? '处理中' : 'MP4'; pill.classList.toggle('busy', Boolean(file.busy)); rename.disabled = renameIcon.disabled = Boolean(file.busy);
     return card;
 
 }
@@ -1870,7 +1890,8 @@ function renderOutputUploadStates(parent, file, compact = false) {
   parent.dataset.signature = signature; parent.replaceChildren();
   for (const [provider, label, icon] of [['cloud189', '189', 'cloud189'], ['bilibili', 'B站', 'tv']]) {
     const fact = file.uploads?.[provider];
-    const status = fact?.status || 'unknown';
+    const status = fact?.status || (compact ? '' : 'unknown');
+    if (compact && !['failed', 'unknown'].includes(status)) continue;
     const labels = { none: '无记录', draft: '未提交', queued: '排队中', uploading: '上传中', completed: '已上传', failed: '失败', unknown: '待核实' };
     const row = document.createElement('span'); row.className = 'output-upload-state'; row.dataset.status = status;
     row.title = `${label}：${fact ? labels[status] || labels.unknown : '状态未读取'}`;
@@ -1884,9 +1905,10 @@ function renderOutputUploadStates(parent, file, compact = false) {
     }
     parent.append(row);
   }
+  parent.hidden = parent.childElementCount === 0;
 }
 function openOutputDetails(file) {
-  let current = state.outputs.find(item => item.id === file.id);
+  let current = findListedOutput(file);
   if (!current) { notify('成片已变化，请刷新列表。', true); return; }
   const sheet = openDialog('成片详情', '', { trackChanges: false });
   sheet.dialog.classList.add('output-detail');
@@ -1896,7 +1918,7 @@ function openOutputDetails(file) {
     // 迟到的旧 close 只能处置仍由旧 sheet 持有的播放器。
     if (player.parentNode !== sheet.content) return;
     outputPlayers.pause(current.id);
-    const card = outputCards.get(current.id);
+    const card = outputCards.get(outputCardKey(current));
     if (card && !card.contains(player)) card.insertBefore(player, card.firstChild || card.children[0] || null);
   }, { once: true });
   const heading = document.createElement('div'); heading.className = 'output-detail-heading';
@@ -1928,9 +1950,9 @@ function openOutputDetails(file) {
     const caption = document.createElement('span'); caption.textContent = text;
     control.append(caption);
   }
-  const detail = { id: current.id, sheet, close: () => sheet.close(), update(next) {
+  const detail = { id: current.id, fileKey: current.fileKey, sheet, close: () => sheet.close(), update(next) {
     if (!next) { sheet.close(); return; }
-    current = next; name.textContent = current.filename; download.update(current);
+    current = next; detail.id = next.id; detail.fileKey = next.fileKey || detail.fileKey; name.textContent = current.filename; download.update(current);
     renderOutputUploadStates(statuses, current); rename.disabled = remove.disabled = Boolean(current.busy);
     recover.hidden = !current.renamePending; verify.hidden = current.busyReason !== 'verification';
     for (const [provider, button] of uploadButtons) button.disabled = current.uploads?.[provider]?.status === 'completed'
@@ -2930,6 +2952,7 @@ function renameOutput(file) {
     sheet.error.textContent = ''; sheet.setPending(true); save.textContent = '正在保存…';
     try {
       await api(`/console/api/outputs/${file.id}`, { method: 'PUT', body: body({ newName }) });
+      pendingOutputRename = { key: String(file.fileKey || file.id) };
       file.filename = newName; renderOutputs(); sheet.close(); notify('文件名已更新。');
       refreshOutputs().catch(() => notify('名称已保存，列表同步失败，请刷新列表。', true));
     } catch (error) { sheet.setPending(false); save.textContent = '保存'; sheet.error.textContent = error.message; input.focus(); refreshOutputs().catch(() => {}); }
@@ -3074,8 +3097,6 @@ async function boot() {
 $('boot-retry').addEventListener('click', () => boot());
 setupTouchControls();
 setupDebugMark({ $, state, debugMark });
-document.querySelectorAll('[data-timeline-span]').forEach(button => button.addEventListener('click', () => setTimelineSpan(Number(button.dataset.timelineSpan))));
-syncTimelineZoomButtons();
 boot();
 
 // Move shared overlays into the fullscreen subtree; top-layer membership cannot be fixed with z-index.

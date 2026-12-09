@@ -12,13 +12,13 @@ test('选段提示只在还不能导出时出现，并区分缺哪一端', () =>
   vm.runInContext(`${body}\nglobalThis.replaySelectionCue = replaySelectionCue;`, vm.createContext(context));
   const cue = (input) => context.replaySelectionCue(input);
   const expectCue = (input, text, tone) => { const got = cue(input); assert.equal(got.text, text); assert.equal(got.tone, tone); };
-  expectCue({}, '先标记入点，再标记出点。', '');
+  expectCue({}, '', '');
   expectCue({ canMark: false }, '', '');
   expectCue({ canMark: false, inMs: 1_000 }, '', '');
   expectCue({ needsChannel: true, canMark: false }, '先选择录像机和通道。', '');
   expectCue({ needsChannel: true, inMs: 1, outMs: 2 }, '先选择录像机和通道。', '');
-  expectCue({ outMs: 2_000 }, '再标记入点即可导出。', '');
-  expectCue({ inMs: 1_000 }, '再标记出点即可导出。', '');
+  expectCue({ outMs: 2_000 }, '', '');
+  expectCue({ inMs: 1_000 }, '', '');
   expectCue({ inMs: 5_000, outMs: 5_000 }, '出点需要晚于入点。', 'warning');
   expectCue({ inMs: 1_000, outMs: 2_000 }, '', 'ready');
 });

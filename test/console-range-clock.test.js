@@ -91,7 +91,7 @@ test('marking an offscreen paused point makes the new marker visible without cha
   const h = harness(); h.state.timelineStartMs = 0; h.state.cursorMs = 8 * 3600000; h.state.followPlayback = false;
   h.video.paused = true; h.mark('in');
   const view = h.context.timelineWindow(); assert.equal(h.state.inMs, 8 * 3600000);
-  assert.ok(h.state.inMs >= view.start && h.state.inMs <= view.end); assert.equal(view.span, 3600000);
+  assert.ok(h.state.inMs >= view.start && h.state.inMs <= view.end); assert.equal(view.span, 86_400_000);
 });
 
 

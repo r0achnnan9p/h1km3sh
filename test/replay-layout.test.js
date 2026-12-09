@@ -53,7 +53,7 @@ test('replay reserves the existing app viewport for a shrinking video and reacha
 });
 
 test('date, transport, time windows and split boundary actions retain finger-sized hit targets', () => {
-  for (const selector of [' .replay-date-controls > button', ' .transport-buttons > button', ' .replay-media-tools > button', ' .timeline-window-switch > button', ' .mark-field > button', ' .replay-actions > button']) {
+  for (const selector of [' .replay-date-controls > button', ' .transport-buttons > button', ' .replay-media-tools > button', ' .mark-field > button', ' .replay-actions > button']) {
     const button = style(prefix + selector);
     assert.ok(pixels(button['min-height']) >= 44, selector + ' touch height');
   }
@@ -119,20 +119,16 @@ test('the single time ruler clips data proportionally and keeps edge labels insi
     'no pointer gesture swaps in the legacy second time ruler');
 });
 
-test('portrait compacts media tools with four windows while the smallest layout keeps full-width choices', () => {
+test('portrait compacts media tools and the smallest layout keeps the full-day ruler', () => {
   const portrait = rules.filter(rule => rule.conditions.some(condition => condition.includes('(max-width:567px)')));
   const rule = suffix => portrait.find(item => item.selector === prefix + suffix)?.style;
   assert.equal(rule(' .replay-toolbar').display, 'contents');
   assert.equal(rule(' .transport-buttons')['grid-row'], '1');
   assert.equal(rule(' .timeline-time-editor')['grid-row'], '1');
   assert.equal(rule(' .replay-media-tools')['grid-row'], '3');
-  assert.equal(rule(' .timeline-window-switch')['grid-row'], '3');
-  const optionWidth = (pixels(rule(' .timeline-window-switch').width) - 2) / 4;
-  assert.ok(optionWidth >= 44, 'all four choices retain full touch width');
+  assert.equal(style(prefix + ' .precision-track-host')['grid-column'], '1/-1');
+  assert.doesNotMatch(css, /timeline-window-switch|data-timeline-span/);
   const tiny = rules.filter(item => item.conditions.some(condition => condition.includes('max-width:374px')));
-  const tinyWindow = tiny.find(item => item.selector === prefix + ' .timeline-window-switch').style;
-  assert.equal(tinyWindow.width, '100%'); assert.equal(tinyWindow['grid-column'], '1/-1');
-  assert.equal(tinyWindow['grid-row'], '4');
   const tinyTrack = tiny.find(item => item.selector === prefix + ' .precision-track-host').style;
   assert.equal(tinyTrack['grid-row'], '3');
 });

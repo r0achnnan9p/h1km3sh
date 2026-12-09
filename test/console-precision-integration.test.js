@@ -42,48 +42,46 @@ function fixture({ span = 30 } = {}) {
   return { state, $, c, emit, change, commits, windowEvents, buttons, paused: () => paused, renders: () => renders };
 }
 
-test('真实setup拖动仅更新整秒游标，释放一次复用既有jump并保持所选窗口', async () => {
+test('真实setup横拖从当前时间按全天比例累加，释放一次复用既有jump且不改标记', async () => {
   const h = fixture(); h.emit('pointerdown'); h.emit('pointermove', { clientX: 168 });
-  assert.equal(h.state.cursorMs, 43_201_000); assert.equal(h.commits.length, 0); assert.equal(h.paused(), 1);
+  const shown = 43_200_000 + (168 - 180) * (86_400_000 / 360);
+  assert.equal(h.state.cursorMs, shown); assert.equal(h.commits.length, 0); assert.equal(h.paused(), 1);
   assert.equal(h.$('timeline-overview').dataset.dragging, 'true');
   assert.deepEqual([h.state.inMs, h.state.outMs], [1000, 2000]);
   h.emit('pointerup', { clientX: 300 }); await Promise.resolve();
-  assert.equal(h.commits.length, 1); assert.equal(h.commits[0].time, 43_201_000);
+  assert.equal(h.commits.length, 1); assert.equal(h.commits[0].time, shown);
   assert.equal(h.commits[0].source, 'overview'); assert.equal(h.commits[0].options.autoplay, false);
-  assert.equal(h.state.dragging, false); assert.equal(h.state.timelineSpanSeconds, 30);
+  assert.equal(h.state.dragging, false); assert.equal(h.c.timelineWindow().span, 86_400_000);
 });
 
-test('局部轻点与垂直手势保留正在播放的媒体，不建立或提交选段', async () => {
-  const h = fixture(); h.emit('pointerdown', { clientX: 50 }); h.emit('pointerup', { clientX: 50 });
-  h.emit('pointerdown'); h.emit('pointermove', { clientY: 100 }); h.emit('pointerup'); await Promise.resolve();
+test('点按粗选到按下位置，一开始的竖滑不暂停也不提交', async () => {
+  const tap = fixture(); tap.emit('pointerdown', { clientX: 90 }); tap.emit('pointerup', { clientX: 300 });
+  await Promise.resolve();
+  assert.equal(tap.commits.length, 1); assert.equal(tap.commits[0].time, 90 / 360 * 86_400_000);
+  assert.deepEqual([tap.state.inMs, tap.state.outMs], [1000, 2000]);
+  const h = fixture(); h.emit('pointerdown'); h.emit('pointermove', { clientY: 100 }); h.emit('pointerup'); await Promise.resolve();
   assert.equal(h.paused(), 0); assert.equal(h.state.cursorMs, 43_200_000); assert.equal(h.commits.length, 0);
   assert.equal(h.state.dragging, false); assert.deepEqual([h.state.inMs, h.state.outMs], [1000, 2000]);
 });
 
-test('四档任意切换只改变窗口和按下状态，不seek、不暂停、不改日期/游标/标记/播放状态', () => {
-  const h = fixture({ span: 86400 });
-  const values = () => JSON.stringify([h.state.date, h.state.cursorMs, h.state.inMs, h.state.outMs,
-    h.state.previewMode, h.state.playbackAutoplay, h.state.followPlayback, h.$('replay-player').paused]);
-  const before = values();
-  for (const seconds of [30, 86400, 3600, 300, 30]) {
-    h.c.setTimelineSpan(seconds); assert.equal(values(), before); assert.equal(h.state.timelineSpanSeconds, seconds);
-    const view = h.c.timelineWindow(); assert.equal(view.span, seconds * 1000);
-    assert.equal(view.start, seconds === 86400 ? 0 : h.state.cursorMs - seconds * 500);
-    assert.deepEqual(h.buttons.map(button => button.attrs['aria-pressed']), [86400, 3600, 300, 30].map(value => String(value === seconds)));
-  }
-  h.c.setTimelineSpan(45); assert.equal(h.state.timelineSpanSeconds, 30);
-  assert.equal(h.commits.length, 0); assert.equal(h.paused(), 0);
+test('横向拖动后竖向移动保持手势并改用精细比例，不改标记', async () => {
+  const h = fixture(); h.emit('pointerdown'); h.emit('pointermove', { clientX: 168 });
+  const locked = h.state.cursorMs;
+  h.state.inMs = 4000; h.state.outMs = 7000;
+  h.emit('pointermove', { clientX: 168, clientY: 20 });
+  assert.equal(h.state.cursorMs, locked); assert.equal(h.state.dragging, true);
+  h.emit('pointermove', { clientX: 178, clientY: 20 });
+  assert.equal(h.state.cursorMs, locked + 1000);
+  h.emit('pointerup'); await Promise.resolve();
+  assert.deepEqual(h.commits.map(commit => commit.time), [locked + 1000]);
+  assert.deepEqual([h.state.inMs, h.state.outMs], [4000, 7000]);
 });
 
-test('切档取消活动或已释放待提交手势，旧事件不产生seek，取消不会覆盖已显式编辑的标记', async () => {
-  for (const released of [false, true]) {
-    const h = fixture(); h.emit('pointerdown'); h.emit('pointermove', { clientX: 168 });
-    h.state.inMs = 4000; h.state.outMs = 7000;
-    if (released) h.emit('pointerup'); h.c.setTimelineSpan(3600); h.emit('pointerup'); await Promise.resolve();
-    assert.equal(h.state.cursorMs, 43_200_000); assert.equal(h.state.timelineSpanSeconds, 3600);
-    assert.deepEqual([h.state.inMs, h.state.outMs], [4000, 7000]); assert.equal(h.commits.length, 0);
-    assert.equal(h.state.dragging, false); assert.equal(h.$('timeline-overview').dataset.dragging, 'false');
-  }
+test('时间尺固定为所选日期全天，旧的窗口秒数不能把边界裁成局部尺', () => {
+  const h = fixture({ span: 30 });
+  assert.equal(h.c.timelineWindow().span, 86_400_000);
+  assert.equal(h.c.timelineWindow().start, 0);
+  assert.doesNotMatch(fs.readFileSync(new URL('../public/console.js', import.meta.url), 'utf8'), /setTimelineSpan|Digit1: 86400/);
 });
 
 test('真实setup尺寸改变恢复旧候选，换通道取消不恢复到新通道且保留档位和标记', () => {

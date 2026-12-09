@@ -426,10 +426,7 @@ test('standalone viewport geometry remains visible during resize and stable duri
       assert.deepEqual((await geometry()).nav, before.nav, width + ': route ' + view);
     }
     stable(before, await geometry(), width + ': replay return');
-    for (const span of [300, 86400]) {
-      await b.evaluate(`document.querySelector('[data-timeline-span="${span}"]').click()`); await sleep(100);
-      stable(before, await geometry(), width + ': timeline span ' + span);
-    }
+    assert.equal(await b.evaluate(`document.querySelector('[data-timeline-span]')`), null);
     for (const date of ['2026-10-07', '2026-10-06']) {
       await b.evaluate(`(() => { const input = document.getElementById('date-select'); input.value = '${date}'; input.dispatchEvent(new Event('change', { bubbles:true })); })()`);
       await sleep(100); stable(before, await geometry(), width + ': date ' + date);
@@ -996,7 +993,7 @@ test('iPhone 14 Pro Max replay keeps the export cue, safe landscape chrome and a
       overflow: doc.scrollWidth > doc.clientWidth + 1,
       cueColor: getComputedStyle(button).backgroundColor };
   })()`);
-  assert.equal(portrait.help, '先标记入点，再标记出点。');
+  assert.equal(portrait.help, '');
   assert.equal(portrait.hidden, false);
   assert.equal(portrait.disabled, true);
   assert.equal(portrait.overflow, false, '竖屏不能横向溢出');
@@ -1089,7 +1086,7 @@ test('iPhone 14 Pro Max replay keeps the export cue, safe landscape chrome and a
   await b.evaluate(`document.querySelector('dialog[open] .dialog-close').click()`);
   await sleep(50);
   assert.equal(await b.evaluate("document.querySelector('dialog[open]') === null && document.activeElement.id === 'playback-context'"), true);
-  assert.equal(await b.evaluate(`document.getElementById('selection-help').textContent`), '先标记入点，再标记出点。');
+  assert.equal(await b.evaluate(`document.getElementById('selection-help').textContent`), '');
 });
 
 test('short desktop settings scroll to the cover save control and the top nav honors reduced transparency', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {

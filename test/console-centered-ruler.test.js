@@ -62,42 +62,29 @@ test('短录像和多处真实缺口按精确比例绘制，不用最小宽度�
   assert.equal(h.$('timeline-overview').attrs['aria-disabled'], 'false');
 });
 
-test('重叠录像不误报缺口，跨窗口区段裁剪到可见部分', () => {
+test('重叠录像不误报缺口，短录像仍按全天比例绘制', () => {
   const h = fixture({ span: 30, time: 30_000 });
   h.state.segments = [h.segment(5000, 20), h.segment(20_000, 15), h.segment(40_000, 20)]; h.c.renderOverview();
   const recordings = bands(h, 'overview-segment'), gaps = bands(h, 'overview-gap');
-  assert.equal(gaps.length, 1); near(gaps[0].style.left, 20 / 30 * 100); near(gaps[0].style.width, 5 / 30 * 100);
-  near(recordings[0].style.left, 0); near(recordings[0].style.width, 10 / 30 * 100);
-  near(recordings.at(-1).style.left, 25 / 30 * 100); near(recordings.at(-1).style.width, 5 / 30 * 100);
+  assert.equal(recordings.length, 3); assert.equal(gaps.length, 1);
+  near(gaps[0].style.left, 35_000 / 86_400_000 * 100); near(gaps[0].style.width, 5_000 / 86_400_000 * 100);
+  near(recordings[0].style.left, 5_000 / 86_400_000 * 100); near(recordings[0].style.width, 20_000 / 86_400_000 * 100);
+  assert.equal(h.c.timelineWindow().start, 0); assert.equal(h.$('timeline-overview').dataset.relative, 'false');
 });
 
-test('局部尺午夜和今日上限均保持中心，留暗部分无下一日或未来刻度', () => {
-  const midnight = fixture({ span: 30, time: 0 }); midnight.c.renderOverview();
-  assert.equal(midnight.c.timelineWindow().start, -15_000); near(midnight.$('overview-cursor').style.left, 50);
-  const left = bands(midnight, 'overview-outside'); assert.equal(left.length, 1);
-  near(left[0].style.left, 0); near(left[0].style.width, 50);
-  assert.deepEqual(labels(midnight), ['00:00:00', '00:00:10']);
-  const latest = fixture({ span: 30, time: 36_000_000, now: 36_000_000 }); latest.c.renderOverview();
-  near(latest.$('overview-cursor').style.left, 50);
-  const right = bands(latest, 'overview-outside'); assert.equal(right.length, 1);
-  near(right[0].style.left, 50); near(right[0].style.width, 50);
-  assert.deepEqual(labels(latest), ['09:59:50', '10:00:00']);
+test('留下的短窗口秒数不能把尺裁成局部，刻度仍是全天', () => {
+  const h = fixture({ span: 30, time: 0 }); h.c.renderOverview();
+  assert.equal(h.c.timelineWindow().start, 0); assert.equal(h.c.timelineWindow().end, 86_400_000);
+  near(h.$('overview-cursor').style.left, 0);
+  assert.deepEqual(labels(h), ['00:00', '08:00', '16:00', '24:00']);
+  assert.equal(h.$('overview-ruler').children.length, 25);
 });
 
-test('30秒每格1秒，其他档位稀疏标注且所有刻度限制在本日', () => {
-  for (const [span, tickCount] of [[30, 31], [300, 31], [3600, 61]]) {
-    const h = fixture({ span }); h.c.renderOverview();
-    assert.equal(h.$('overview-ruler').children.length, tickCount);
-    near(h.$('overview-cursor').style.left, 50); assert.equal(h.$('timeline-overview').dataset.relative, 'true');
-    assert.ok(labels(h).length >= 2); assert.ok(labels(h).length <= 4);
-  }
-});
-
-test('导出出点24:00保留，选区随局部尺裁剪且不会修改标记', () => {
+test('导出出点24:00保留，选区按全天比例绘制且不会修改标记', () => {
   const h = fixture({ span: 30, time: 86_390_000 }); h.state.inMs = 86_380_000; h.state.outMs = 86_400_000;
   h.c.renderOverview();
   const selected = h.$('overview-selection'); assert.equal(selected.hidden, false);
-  near(selected.style.left, 5 / 30 * 100); near(selected.style.width, 20 / 30 * 100);
+  near(selected.style.left, 86_380_000 / 86_400_000 * 100); near(selected.style.width, 20_000 / 86_400_000 * 100);
   assert.deepEqual([h.state.inMs, h.state.outMs], [86_380_000, 86_400_000]);
   vm.runInContext(script.slice(script.indexOf('function boundaryLabel('), script.indexOf('function updateBoundaryControls(')), h.c);
   assert.equal(h.c.boundaryLabel(h.state.outMs), '24:00:00');

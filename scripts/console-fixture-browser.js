@@ -18,7 +18,7 @@
   const empty = mode === 'empty', csrf = 'synthetic-browser-fixture', dvrId = '00000000-0000-4000-8000-000000000001';
   const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const id = () => crypto.randomUUID();
-  const makeOutput = (key, name, extra = {}) => ({ id: key, filename: name, size: 355328, durationSeconds: 612.4, modifiedAt: new Date().toISOString(), streamUrl: `/console/api/outputs/${key}/stream`, thumbnailUrl: `/console/api/outputs/${key}/thumbnail`, busy: false, ...extra });
+  const makeOutput = (key, name, extra = {}) => ({ id: key, fileKey: key, filename: name, size: 355328, durationSeconds: 612.4, modifiedAt: new Date().toISOString(), streamUrl: `/console/api/outputs/${key}/stream`, thumbnailUrl: `/console/api/outputs/${key}/thumbnail`, busy: false, ...extra });
   const state = {
     authenticated: !['auth', 'setup'].includes(mode), configured: mode !== 'setup', revision: 1, conflictSent: false,
     cameras: empty ? [] : [{ id: 'pitch-main', name: '主球场 · 全景', archivePath: 'pitch-main', deviceId: dvrId, channel: '101' }, { id: 'pitch-east', name: '东侧球场', archivePath: 'pitch-east', deviceId: dvrId, channel: '201' }, { id: 'entrance', name: '球场入口', archivePath: 'entrance' }],
@@ -145,7 +145,7 @@
     if (outputMatch) {
       const file = state.outputs.find(item => item.id === decodeURIComponent(outputMatch[1]));
       if (!file) return error('演示成片不存在。', 404); if (file.busy && !(outputMatch[3] === 'bilibili' && file.busyReason === 'verification')) return error('成片正在处理或上传中。', 409);
-      if (method === 'PUT') { const name = String(input.newName || '').trim(); if (!name || /[\\/\x00-\x1f]/.test(name) || !/\.mp4$/i.test(name)) return error('请填写有效的 MP4 文件名。'); if (state.outputs.some(item => item !== file && item.filename === name)) return error('已有同名成片。', 409); state.uploads.filter(job => job.outputId === file.id && job.archivedAt).forEach(job => { job.filename = name; }); file.filename = name; emit(); return response({ filename: name }); }
+      if (method === 'PUT') { const name = String(input.newName || '').trim(); if (!name || /[\\/\x00-\x1f]/.test(name) || !/\.mp4$/i.test(name)) return error('请填写有效的 MP4 文件名。'); if (state.outputs.some(item => item !== file && item.filename === name)) return error('已有同名成片。', 409); if (!file.fileKey) file.fileKey = file.id; const nextId = file.fileKey + '~' + encodeURIComponent(name); state.uploads.filter(job => job.outputId === file.id).forEach(job => { if (job.archivedAt) job.filename = name; job.outputId = nextId; }); file.id = nextId; file.filename = name; file.streamUrl = `/console/api/outputs/${nextId}/stream`; file.thumbnailUrl = `/console/api/outputs/${nextId}/thumbnail`; emit(); return response({ filename: name, id: nextId, fileKey: file.fileKey }); }
       if (method === 'DELETE') { state.outputs = state.outputs.filter(item => item !== file); emit(); return response(); }
       if (outputMatch[2] === 'recover-rename') { file.renamePending = false; return response({ outputs: state.outputs }); }
       if (outputMatch[3]) {
