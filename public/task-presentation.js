@@ -173,7 +173,7 @@ function orderFeedChildren(parent, ordered, player) {
 export function createCollectionFeed({ list, scroller, sentinel, makeCard, createdAt = () => 0,
   groupDates = true, decorateTime = true, compare = null, emptyText = '还没有任务', isVisible = () => true,
   document = globalThis.document, pageSize = 20, observerFactory = callback => new IntersectionObserver(callback, { root: scroller, rootMargin: '0px 0px 100px 0px' }) }) {
-  let limit = pageSize, tasks = [], observer;
+  let limit = pageSize, tasks = [], observer, primed = false;
   const nodes = new Map(), signatures = new WeakMap();
   let savedScroll = 0, savedAnchor = [];
   const visiblePanel = () => isVisible() && !scroller.hidden && (!scroller.getClientRects || scroller.getClientRects().length > 0);
@@ -237,6 +237,7 @@ export function createCollectionFeed({ list, scroller, sentinel, makeCard, creat
         signatures.set(card, fresh.outerHTML);
         card.dataset.taskId = key(task);
         nodes.set(id, card);
+        if (primed) card.classList?.add('motion-arrive');
       } else if (fresh !== card) {
         const signature = fresh.outerHTML;
         if (signatures.get(card) !== signature) {
@@ -303,6 +304,7 @@ export function createCollectionFeed({ list, scroller, sentinel, makeCard, creat
       }
       savedScroll = scroller.scrollTop; savedAnchor = captureAnchor();
     }
+    primed = true;
   }
   // Explicit navigation after a submission; ordinary updates keep their scroll anchor.
   function reveal(id) {
