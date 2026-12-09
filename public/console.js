@@ -284,6 +284,7 @@ function navigate(view, updateHistory = true) {
       clearReplay();
       clearTimeout(state.scrubFadeTimer);
       $('scrub-time-overlay')?.classList.remove('visible');
+      $('view-replay')?.classList?.add('editor-settled');
     }
     if (view !== 'library') outputPlayers.pauseAll();
     document.querySelectorAll('[data-panel]').forEach(panel => panel.classList.toggle('active', panel.dataset.panel === view));
@@ -305,35 +306,18 @@ function navigate(view, updateHistory = true) {
     }
     if (view === 'settings') { if (typeof uploadAccounts !== 'undefined') uploadAccounts.refresh().catch(() => {}); loadSettings().catch(() => {}); loadCache().catch(() => {}); loadConsoleConfig().catch(() => {}); }
   };
-  const presentNavigation = () => {
-    const willChange = document.body.dataset.view !== view;
-    let reduced = false;
-    try { reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { reduced = false; }
-    const root = document.documentElement;
-    if (willChange && !reduced && typeof document.startViewTransition === 'function' && root?.classList) {
-      root.classList.add('view-switching');
-      const token = navigate.motion = (navigate.motion || 0) + 1;
-      const clear = () => { if (navigate.motion === token) root.classList.remove('view-switching'); };
-      try {
-        const transition = document.startViewTransition(applyNavigation);
-        transition?.finished?.then(clear, clear);
-        return;
-      } catch { clear(); }
-    }
-    applyNavigation();
-  };
   if (view !== 'replay' && typeof cancelReplayFullscreenEntry === 'function') {
     cancelReplayFullscreenEntry();
     if (document.fullscreenElement === $('view-replay')) {
       void leaveReplayFullscreen().then(left => {
         if (generation !== navigate.generation) return;
-        if (left) presentNavigation();
+        if (left) applyNavigation();
         else notify('无法退出全屏，请先退出全屏再切换页面。', true);
       });
       return;
     }
   }
-  presentNavigation();
+  applyNavigation();
 }
 
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.view)));
@@ -341,6 +325,9 @@ const slidingNavigation = createSlidingNavigation({ nav: document.querySelector(
 const desktopSlidingNavigation = createSlidingNavigation({ nav: document.querySelector('.side-nav'), activate: view => navigate(view), drag: false });
 function setupReplayControls() {
   const view = $('view-replay'), panel = $('replay-control-panel'), topbar = view.querySelector('.replay-topbar');
+  view.addEventListener('animationend', event => {
+    if (event.animationName === 'motion-sheet-enter' && event.target?.classList?.contains('replay-control-panel')) view.classList.add('editor-settled');
+  });
   const applyVisibility = visible => {
     view.dataset.chromeIdle = String(!visible);
     for (const node of [panel, topbar]) {
@@ -625,10 +612,12 @@ function syncReplayWorkbench() {
   if (view.dataset.editor !== next) {
     view.dataset.editor = next;
     if (next === 'ready' && view.classList?.remove) {
-      view.classList.remove('editor-reveal');
-      void view.offsetWidth;
-      view.classList.add('editor-reveal');
-    } else view.classList?.remove?.('editor-reveal');
+      if (!view.classList.contains('editor-settled')) {
+        view.classList.remove('editor-reveal');
+        void view.offsetWidth;
+        view.classList.add('editor-reveal');
+      }
+    } else view.classList?.remove?.('editor-reveal', 'editor-settled');
   }
   const button = $('replay-empty-action');
   if (!button?.dataset) return;

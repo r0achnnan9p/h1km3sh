@@ -96,12 +96,12 @@ test('动效集中在 token，时间尺不被动效拖慢，减少动效时停�
   assert.match(css, /@keyframes motion-gear-tick/);
   assert.match(css, /\.app-dialog\[open\]\[data-closing='true'\] \{ pointer-events: none; animation: motion-dialog-exit/);
   assert.match(css, /animation: motion-sheet-exit var\(--dur\) var\(--ease-exit\) forwards/);
-  assert.match(css, /html\.view-switching \.workspace-main \{ view-transition-name: console-workspace; \}/);
+  assert.doesNotMatch(css, /view-transition-name/);
   assert.match(css, /\.motion-arrive \{ animation: motion-enter/);
   assert.match(css, /button:not\(:disabled\):active \{ transform: scale\(var\(--motion-press\)\); \}/);
   assert.match(css, /button:disabled \{ transform: none; \}/);
   assert.doesNotMatch(css, /transition:\s*all\b/);
-  assert.match(css, /\.view\.active \{ animation: motion-view var\(--dur\) var\(--ease\) both; \}/);
+  assert.match(css, /\.precision-layout \.view\.active \{ animation: none; \}/);
   assert.match(css, /\.app-dialog\[open\]::backdrop \{ animation: motion-fade var\(--dur\) var\(--ease\) both; \}/);
   assert.match(css, /\.overview-cursor,\.overview-selection,\.time-cursor,\.range-overlay[^}]*transition: none; animation: none/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \*, \*::before, \*::after, \*::backdrop \{ animation: none !important; transition: none !important;/);

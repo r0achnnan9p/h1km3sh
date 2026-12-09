@@ -1101,7 +1101,7 @@ body:is([data-view="library"], [data-view="tasks"]) .views {
 .settings-desktop-detail:empty { display: none; }
 .settings-inline { min-width: 0; animation: motion-detail-enter var(--dur) var(--ease) both; }
 .precision-layout .settings-item { transition: background-color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
-.task-scroll:not([hidden]) { animation: motion-view var(--dur-fast) var(--ease) both; }
+.task-scroll:not([hidden]) { animation: none; }
 .task-percent, .task-transfer-stats, .task-rate-line, .task-footer > span:last-child,
 .scrub-time-value, .clip-duration, .time-labels, .date-clock, .nav-task-count, .task-tab-count {
   font-variant-numeric: tabular-nums;
@@ -1681,14 +1681,7 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
   .output-poster:hover svg { transform: scale(1.08); }
   .console-app .calendar-day:hover:not(.selected) { background: var(--tint); border-color: var(--glass-edge); }
 }
-.precision-layout .view.active { animation: motion-view var(--dur) var(--ease) both; }
-html.view-switching .workspace-main { view-transition-name: console-workspace; }
-html.view-switching .precision-layout .view.active { animation: none; }
-html.view-switching::view-transition-old(root),
-html.view-switching::view-transition-new(root) { animation: none; }
-html.view-switching::view-transition-group(console-workspace) { animation-duration: 0s; }
-html.view-switching::view-transition-old(console-workspace) { animation: motion-fade-out var(--dur-fast) var(--ease-exit) both; }
-html.view-switching::view-transition-new(console-workspace) { animation: motion-view var(--dur) var(--ease) both; }
+.precision-layout .view.active { animation: none; }
 .console-app .app-dialog[open] { animation: motion-enter var(--dur) var(--ease) both; }
 .console-app .app-dialog[open]::backdrop { animation: motion-fade var(--dur) var(--ease) both; }
 .console-app .app-dialog[open][data-closing='true'] { pointer-events: none; animation: motion-dialog-exit var(--dur-fast) var(--ease-exit) forwards; }
@@ -1781,6 +1774,7 @@ html.view-switching::view-transition-new(console-workspace) { animation: motion-
 #replay-empty-action:not([hidden]) { animation: motion-enter var(--dur) var(--ease) backwards; }
 .player-placeholder.state-settle :is(#preview-state-title, #preview-state-help) { animation: motion-fade var(--dur-fast) var(--ease) backwards; }
 .precision-layout #view-replay.focus-replay.editor-reveal[data-editor='ready'] .replay-control-panel { animation: motion-sheet-enter var(--dur) var(--ease) backwards; }
+.precision-layout #view-replay.focus-replay.editor-reveal.editor-settled[data-editor='ready'] .replay-control-panel { animation: none; }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] :is(.legacy-timeline-metadata, .precision-track-host, .time-labels, .replay-selection-editor, #retry-recordings) { display: none; }
 .precision-layout #view-replay.focus-replay[data-editor='idle'] .replay-toolbar {
   display: flex; grid-column: 1 / -1; justify-content: flex-start; min-height: 0; margin: 0; padding: 0; border: 0; background: transparent;
