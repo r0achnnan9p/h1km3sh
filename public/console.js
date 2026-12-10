@@ -82,6 +82,7 @@ function notify(message, isError = false, submission = null) {
   node.hidden = false; node.textContent = message; node.classList.toggle('error', isError); node.classList.add('show');
   node.classList.remove('toast-paused');
   node.classList.toggle('submission-toast', Boolean(submission));
+  node.classList.toggle('export-toast', submission?.kind === 'exports');
   const hideNow = () => {
     if (typeof notify._cleanup === 'function') { notify._cleanup(); notify._cleanup = null; }
     clearTimeout(toastTimer); toastTimer = null;

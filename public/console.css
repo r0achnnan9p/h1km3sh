@@ -794,6 +794,19 @@ body { background: var(--app-background); background-attachment: fixed; }
 .submission-toast .toast-countdown { content: ''; position: absolute; bottom: 0; left: 0; height: 3px; width: 100%; background: var(--accent); transform-origin: left; animation: toast-countdown 3s linear forwards; }
 .submission-toast:is(.toast-paused, :hover, :focus-within) .toast-countdown { animation-play-state: paused; }
 @keyframes toast-countdown { to { transform: scaleX(0); } }
+
+@media (max-width: 1023px) and (orientation: portrait) {
+  body[data-view='replay'] .toast.export-toast {
+    /* Leave room for the submission prompt above the playback controls on short screens. */
+    top: max(calc(40% - 64px), calc(var(--safe-top) + var(--status-bar-blur-gap) + var(--space-3)));
+    bottom: auto;
+    left: max(var(--space-4), var(--safe-left));
+    right: max(var(--space-4), var(--safe-right));
+    width: auto; max-width: 440px; margin-inline: auto;
+    transform: translateY(var(--motion-distance));
+  }
+  body[data-view='replay'] .toast.export-toast.show { transform: translateY(0); }
+}
 .view.replay-expanded { position: fixed; inset: 0; z-index: 80; background: var(--media-bg); overflow: auto; padding: max(12px,var(--safe-top)) max(12px,var(--safe-right)) max(12px,var(--safe-bottom)) max(12px,var(--safe-left)); }
 @media (max-width: 760px) { .selection-panel { display: grid; } .timeline-header { justify-content: center; } .selection-help { grid-column: 1/-1; } }
 /* Compact landscape windows keep the normal scrolling layout and touch targets. */
@@ -1832,6 +1845,15 @@ body.precision-layout #console-shell { background: var(--workspace-wash); }
     border: 1px solid var(--media-edge); border-radius: var(--radius-pill);
     background-color: var(--material-scrim); background-image: var(--media-sheen); box-shadow: var(--media-shadow);
     -webkit-backdrop-filter: var(--glass-media-blur); backdrop-filter: var(--glass-media-blur);
+  }
+  .precision-layout #view-replay.focus-replay:not([data-editor='idle']) .replay-toolbar .timeline-time-editor {
+    /* A darker well under the time keeps the digits readable over bright frames. */
+    background-color: var(--media-well);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .precision-layout #view-replay.focus-replay:not([data-editor='idle']) .replay-toolbar #timeline-time-editor:hover:not(:disabled) {
+      background-color: var(--material-scrim);
+    }
   }
   .precision-layout #view-replay.focus-replay .timeline-section { padding-top: 4px; }
 }
