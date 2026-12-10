@@ -23,9 +23,10 @@ test('short ranges have separate top and bottom hit areas and explicit mark acti
   assert.match(css, /#view-replay \.time-cursor \{ left:50% !important/);
 });
 
-test('mobile glass navigation has dark tokens, readable icons and safe-area spacing', () => {
+test('mobile glass navigation has dual-theme tokens, readable icons and safe-area spacing', () => {
   const css = fs.readFileSync(new URL('../public/console.css', import.meta.url), 'utf8');
-  assert.match(css, /color-scheme: dark/);
+  assert.match(css, /color-scheme: light dark/);
+  assert.match(css, /@media \(prefers-color-scheme: dark\)/);
   assert.match(css, /\.mobile-nav \{[^}]*background: var\(--surface\)/);
   assert.match(css, /\.mobile-nav button:not\(\.active\) \{ color: var\(--muted\)/);
   assert.match(css, /env\(safe-area-inset-bottom/);

@@ -5,28 +5,32 @@
 :root {
   --app-viewport-height: 100dvh;
   --status-bar-blur-gap: 0px;
-  color-scheme: dark;
-  --app-background: var(--bg);
-  /* 午夜霜玻璃方向一。钢色面板抬升，霜玻璃只用于工具层。 */
-  --bg: #05060f; --surface: #2f343e; --surface2: #3a414c;
-  --text: #d1e4fa; --muted: #c7d3ea; --dim: #9da7ba;
-  --line: rgba(186,215,247,.16); --accent: #ffffff; --on-accent: #10151c; --tint: rgba(186,214,247,.14);
-  --cta: #ffffff; --on-cta: #10151c;
-  --green: #89d9a8; --green-tint: rgba(137,217,168,.14); --coral: #ff9d8a; --warning: #ffd27a;
+  color-scheme: light dark;
+  --app-background: var(--wallpaper);
+  /* Liquid Glass：浅色为默认，深色由系统偏好切换。内容保持实色，玻璃用于工具层。 */
+  --bg: #edf2f8; --surface: #f8faff; --surface2: #e6edf6;
+  --text: #152233; --muted: #46566b; --dim: #5b6a7f;
+  --line: rgba(30,55,85,.14); --accent: #0067c8; --on-accent: #ffffff; --tint: rgba(0,103,200,.12);
+  --cta: #0067c8; --on-cta: #ffffff;
+  --green: #147d4f; --green-tint: rgba(20,125,79,.12); --coral: #b83a30; --warning: #8a5200;
   --cyan: var(--accent);
-  --glass: rgba(186,214,247,.12); --glass-strong: rgba(186,214,247,.14); --glass-light: rgba(186,214,247,.08);
-  --glass-edge: rgba(186,215,247,.18); --glass-highlight: rgba(186,215,247,.20);
-  --glass-blur: blur(18px); --glass-prompt-blur: blur(18px);
-  --glass-shadow: 0 12px 32px rgba(0,0,0,.35); --glass-prompt-shadow: 0 18px 48px rgba(0,0,0,.45);
-  --material-scrim: rgba(5,6,15,.88);
+  --glass: rgba(255,255,255,.52); --glass-strong: rgba(255,255,255,.76); --glass-light: rgba(255,255,255,.34);
+  --glass-edge: rgba(255,255,255,.72); --glass-highlight: rgba(255,255,255,.95);
+  --glass-blur: blur(22px) saturate(180%); --glass-prompt-blur: blur(28px) saturate(180%);
+  --shadow-color: rgba(33,52,82,.16);
+  --glass-shadow: 0 12px 36px var(--shadow-color), inset 0 1px 0 var(--glass-highlight);
+  --glass-prompt-shadow: 0 20px 56px var(--shadow-color), inset 0 1px 0 var(--glass-highlight);
+  --material-scrim: rgba(244,247,252,.92); --dialog-scrim: rgba(20,30,45,.28);
+  --media-text: #f5f8ff; --media-muted: #d3deed;
+  --wallpaper: radial-gradient(900px 600px at 90% -10%, rgba(130,185,255,.32), transparent 68%), var(--bg);
   --workspace-wash: var(--bg);
-  --radius-panel: 18px; --radius-shell: 28px; --radius-video: 20px; --radius-nav: 14px; --radius-transport: 16px; --radius-button: 12px; --radius-toast: 24px; --radius-tile: 10px;
-  --recording-band: rgba(137,217,168,.65); --recording-edge: #89d9a8;
-  --radius: var(--radius-panel); --sidebar: 160px; --radius-card: 16px; --radius-field: 12px; --fill-well: rgba(0,0,0,.28);
+  --radius-panel: 22px; --radius-shell: 30px; --radius-video: 24px; --radius-nav: 20px; --radius-transport: 18px; --radius-button: 14px; --radius-toast: 22px; --radius-tile: 12px;
+  --recording-band: rgba(20,125,79,.55); --recording-edge: #147d4f;
+  --radius: var(--radius-panel); --sidebar: 160px; --radius-card: 18px; --radius-field: 14px; --fill-well: rgba(25,45,70,.08);
   --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px; --space-5: 20px; --space-6: 24px; --space-7: 32px; --space-8: 48px;
   --control-sm: 40px; --control: 44px; --control-lg: 56px; --radius-pill: 999px;
-  --fill-control: rgba(255,255,255,.12); --fill-control-strong: rgba(255,255,255,.22);
-  --warning-tint: rgba(255,210,122,.16); --coral-tint: rgba(255,157,138,.14); --coral-edge: rgba(255,157,138,.4);
+  --fill-control: rgba(255,255,255,.46); --fill-control-strong: rgba(255,255,255,.68);
+  --warning-tint: rgba(138,82,0,.12); --coral-tint: rgba(184,58,48,.10); --coral-edge: rgba(184,58,48,.35);
   --ease: cubic-bezier(.2,.8,.2,1); --ease-release: cubic-bezier(.16,1.04,.32,1); --dur-fast: 120ms; --dur: 200ms; --dur-slow: 320ms;
   --motion-distance: 6px; --motion-press: .97;
   --z-nav: 40; --z-sheet: 60; --z-toast: 80; --z-hud: 100; --rail: var(--sidebar); --side-panel: clamp(320px,22vw,420px);
@@ -34,6 +38,25 @@
   --mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
   --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-right, 0px);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #05060a; --surface: #141a24; --surface2: #1c2532;
+    --text: #edf4ff; --muted: #b9c7d9; --dim: #94a5ba;
+    --line: rgba(190,215,250,.14); --accent: #8ab8ff; --on-accent: #07111f; --tint: rgba(138,184,255,.16);
+    --cta: #8ab8ff; --on-cta: #07111f;
+    --green: #89d9a8; --green-tint: rgba(137,217,168,.14); --coral: #ff9d8a; --warning: #ffd27a;
+    --glass: rgba(18,25,36,.52); --glass-strong: rgba(14,19,28,.78); --glass-light: rgba(130,160,205,.10);
+    --glass-edge: rgba(215,232,255,.18); --glass-highlight: rgba(230,242,255,.24);
+    --shadow-color: rgba(0,0,0,.45);
+    --material-scrim: rgba(5,6,15,.88); --dialog-scrim: rgba(0,0,0,.48);
+    --media-text: #f5f8ff; --media-muted: #d3deed;
+    --wallpaper: radial-gradient(900px 600px at 90% -10%, rgba(40,85,150,.22), transparent 68%), var(--bg);
+    --recording-band: rgba(137,217,168,.65); --recording-edge: #89d9a8;
+    --fill-well: rgba(0,0,0,.28);
+    --fill-control: rgba(255,255,255,.10); --fill-control-strong: rgba(255,255,255,.18);
+    --warning-tint: rgba(255,210,122,.16); --coral-tint: rgba(255,157,138,.14); --coral-edge: rgba(255,157,138,.4);
+  }
 }
 * { box-sizing: border-box; }
 html { min-width: 0; min-height: 100%; background: var(--bg); scroll-padding-top: 24px; }
@@ -1830,4 +1853,129 @@ body.precision-layout .console-shell { background: var(--workspace-wash); }
   .precision-layout #view-library .page-heading,
   .precision-layout #view-tasks .page-heading,
   .precision-layout #view-settings .page-heading { margin-bottom: 8px; }
+}
+
+/* Liquid Glass 收口：系统深浅色、材质边缘和浏览器原生表面。 */
+:root { accent-color: var(--accent); }
+::selection { background: var(--tint); color: var(--text); }
+input::placeholder, textarea::placeholder { color: var(--dim); }
+.settings-group > * + * { border-top-color: var(--line); }
+button.settings-item:hover:not(:disabled) { background: var(--fill-control); }
+.settings-item-icon { background: var(--tint); }
+.settings-item-action { background: var(--glass-light); border-color: var(--line); }
+.timeline::before { background: repeating-linear-gradient(90deg, var(--fill-well) 0, var(--fill-well) calc(10% - 1px), var(--line) calc(10% - 1px), var(--line) 10%); }
+.ruler-tick { background: var(--dim); }
+.ruler-tick.major { background: var(--muted); }
+.toast-task-link { background: var(--fill-control); }
+.brand-mark { border-color: var(--accent); }
+.brand-mark::after { border-left-color: var(--accent); }
+.output-card { border-bottom-color: var(--line); }
+.scrub-time-overlay, .toast { color: var(--text); }
+.output-preview:fullscreen { color: var(--text); }
+.toast.error { color: var(--on-cta); }
+.output-duration { background: var(--material-scrim); }
+.video-tag, .video-fullscreen, .video-mute, .seek-hud, .playback-tap-hud { background: var(--material-scrim); }
+.video-fullscreen, .video-mute { border-color: var(--glass-edge); }
+
+/* 静态玻璃带高光边缘；视频上的控件继续使用不透明的材质遮罩。 */
+.precision-layout .side-nav,
+.precision-layout .mobile-nav,
+.precision-layout .task-tabs,
+.precision-layout .library-search input,
+.precision-layout .library-tools #output-sort,
+.precision-layout .empty-card,
+.auth-card,
+.settings-group,
+.settings-desktop-detail,
+.task-card {
+  border-color: var(--glass-edge);
+}
+.precision-layout .side-nav {
+  background: var(--glass-strong); box-shadow: var(--glass-shadow);
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.precision-layout .workspace-main { border-color: var(--glass-edge); box-shadow: var(--glass-shadow); }
+.precision-layout .side-nav .nav-item.active { color: var(--accent); }
+.precision-layout .side-nav.sliding-nav::before { box-shadow: var(--glass-shadow); }
+.precision-layout .mobile-nav {
+  background: var(--glass-strong); border-top-color: var(--glass-highlight);
+  box-shadow: var(--glass-shadow); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+}
+.precision-layout .mobile-nav button.active { background: var(--tint); }
+.precision-layout .task-tabs { background: var(--glass-light); }
+.precision-layout .library-search input,
+.precision-layout .library-tools #output-sort { background: var(--glass-light); }
+.precision-layout .empty-card { background: var(--glass-light); }
+.auth-card, .settings-desktop-detail { background: var(--glass-strong); box-shadow: var(--glass-prompt-shadow); }
+.settings-group { background: var(--surface); }
+.task-card { background: var(--glass-light); }
+
+/* 控件使用同一套冷色玻璃，按下时保留原有 0.97 形变。 */
+.primary-button, .secondary-button, .quiet-button, .danger-button, .mini-button, .icon-button, .step-button {
+  border-color: var(--glass-edge);
+}
+.secondary-button, .quiet-button, .mini-button, .icon-button, .step-button { background: var(--glass-light); }
+.secondary-button:hover:not(:disabled), .quiet-button:hover:not(:disabled), .mini-button:hover:not(:disabled),
+.icon-button:hover:not(:disabled), .step-button:hover:not(:disabled) { background: var(--fill-control-strong); }
+.primary-button { background: var(--cta); color: var(--on-cta); border-color: transparent; }
+.precision-layout #view-replay.focus-replay .mark-field { border-color: var(--glass-edge); background: var(--glass-light); }
+.precision-layout #view-replay.focus-replay .replay-date-controls { border-color: var(--glass-edge); background: var(--glass-light); }
+.precision-layout #view-replay.focus-replay .transport-buttons > button { background: var(--glass-light); }
+.precision-layout #view-replay.focus-replay #transport-toggle { background: var(--cta); }
+.precision-layout #view-replay.focus-replay .replay-actions > #export-range { box-shadow: var(--glass-shadow); }
+
+/* 弹层使用更厚的材质，并让背后的工作区轻微退后。 */
+.console-app .app-dialog {
+  background: var(--glass-strong); border-color: var(--glass-highlight);
+  -webkit-backdrop-filter: var(--glass-prompt-blur); backdrop-filter: var(--glass-prompt-blur);
+}
+.console-app .app-dialog::backdrop { background: var(--dialog-scrim); backdrop-filter: var(--glass-blur); }
+.console-app .app-dialog .dialog-actions { background: transparent; }
+.console-app .app-dialog .field input,
+.console-app .app-dialog select { border-color: var(--glass-edge); background: var(--glass-light); }
+.console-app .app-dialog .choice-option { border-color: var(--glass-edge); background: var(--glass-light); }
+.console-app .app-dialog .calendar-day { background: var(--glass-light); }
+.console-app .app-dialog .quiet-button,
+.console-app .app-dialog .secondary-button,
+.console-app .app-dialog .icon-button { background: var(--glass-light); }
+.console-app .app-dialog .primary-button { background: var(--cta); }
+
+/* 全屏画面上的文字始终使用浅色前景，不随浅色主题变暗。 */
+.precision-layout #view-replay.focus-replay:is(:fullscreen,.replay-expanded) .player-placeholder { color: var(--media-muted); }
+.precision-layout #view-replay.focus-replay:is(:fullscreen,.replay-expanded) .player-placeholder strong { color: var(--media-text); }
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .precision-layout .side-nav, .precision-layout .mobile-nav, .auth-card, .settings-desktop-detail,
+  .console-app .app-dialog, .task-card, .precision-layout .empty-card { background: var(--surface); }
+}
+@media (min-width: 1024px) {
+  .precision-layout .side-nav { background: var(--glass-strong); border-color: var(--glass-highlight); }
+  .precision-layout .workspace-main { background: var(--surface); }
+  .precision-layout #view-replay.focus-replay .replay-toolbar { border-color: var(--glass-highlight); }
+}
+@media (min-width: 1024px) and (prefers-reduced-transparency: reduce) {
+  .precision-layout .side-nav { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass: var(--surface); --glass-strong: var(--surface); --glass-light: var(--surface);
+    --fill-control: var(--surface2); --fill-control-strong: var(--surface2);
+    --material-scrim: var(--surface); --glass-blur: none; --glass-prompt-blur: none;
+  }
+  .glass, .glass-secondary, .glass-prompt, .timeline-section, .selection-panel, .mobile-nav,
+  .precision-layout .side-nav, .precision-layout .mobile-nav, .precision-layout .workspace-main,
+  .precision-layout .task-tabs, .precision-layout .library-search input, .precision-layout .library-tools #output-sort,
+  .precision-layout .empty-card, .auth-card, .settings-group, .settings-desktop-detail, .task-card,
+  .console-app .app-dialog, .scrub-time-overlay, .toast {
+    background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
+  }
+  .precision-layout .task-tabs,
+  .precision-layout .empty-card { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .console-app .app-dialog::backdrop { background: var(--dialog-scrim); backdrop-filter: none; }
+  .precision-layout #view-replay.focus-replay:is(:fullscreen,.replay-expanded) .replay-topbar,
+  .precision-layout #view-replay.focus-replay:is(:fullscreen,.replay-expanded) .replay-control-panel,
+  .precision-layout #view-replay.focus-replay .replay-topbar,
+  .precision-layout #view-replay.focus-replay .replay-control-panel { background: var(--surface); }
+  .precision-layout .task-tabs button[aria-selected='true'] { background: var(--surface2); }
+  .precision-layout .side-nav.sliding-nav::before { background: var(--surface2); box-shadow: none; }
 }

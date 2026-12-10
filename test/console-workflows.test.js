@@ -176,9 +176,11 @@ test('logout row sits in the account group and confirmation precedes every sessi
   assert.match(script, /\$\('logout'\)\.addEventListener\('click', requestLogout\)/);
 });
 
-test('installed iOS shell reserves an opaque status bar instead of obscuring content under a translucent bar', async () => {
+test('installed iOS shell follows the system status bar appearance', async () => {
   const { statusDashboardPage } = await import('../lib/status-dashboard.js');
   const html = statusDashboardPage();
-  assert.match(html, /name="apple-mobile-web-app-status-bar-style" content="black"/);
-  assert.doesNotMatch(html, /name="apple-mobile-web-app-status-bar-style" content="black-translucent"/);
+  assert.match(html, /name="apple-mobile-web-app-status-bar-style" content="default"/);
+  assert.doesNotMatch(html, /name="apple-mobile-web-app-status-bar-style" content="black"/);
+  assert.match(html, /name="theme-color" content="#edf2f8" media="\(prefers-color-scheme: light\)"/);
+  assert.match(html, /name="theme-color" content="#05060a" media="\(prefers-color-scheme: dark\)"/);
 });

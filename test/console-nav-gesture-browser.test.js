@@ -1145,13 +1145,13 @@ test('short desktop settings scroll to the cover save control and the top nav ho
   assert.ok(replay.export <= replay.height && replay.timeline <= replay.height && replay.play <= replay.height, JSON.stringify(replay));
   await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
   await sleep(50);
-  const reduced = await b.evaluate(`(() => { const nav = getComputedStyle(document.querySelector('.side-nav')); return { background: nav.backgroundColor, filter: nav.backdropFilter || nav.webkitBackdropFilter }; })()`);
-  assert.equal(reduced.background, 'rgb(47, 52, 62)');
+  const reduced = await b.evaluate(`(() => { const nav = getComputedStyle(document.querySelector('.side-nav')); return { background: nav.backgroundColor, filter: nav.backdropFilter || nav.webkitBackdropFilter, dark: matchMedia('(prefers-color-scheme: dark)').matches }; })()`);
+  assert.equal(reduced.background, reduced.dark ? 'rgb(20, 26, 36)' : 'rgb(248, 250, 255)');
   assert.equal(reduced.filter, 'none');
   await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }] });
   await sleep(50);
-  const glass = await b.evaluate(`(() => { const nav = getComputedStyle(document.querySelector('.side-nav')); return { background: nav.backgroundColor, filter: nav.backdropFilter || nav.webkitBackdropFilter }; })()`);
-  assert.equal(glass.background, 'rgba(186, 214, 247, 0.12)');
+  const glass = await b.evaluate(`(() => { const nav = getComputedStyle(document.querySelector('.side-nav')); return { background: nav.backgroundColor, filter: nav.backdropFilter || nav.webkitBackdropFilter, dark: matchMedia('(prefers-color-scheme: dark)').matches }; })()`);
+  assert.equal(glass.background, glass.dark ? 'rgba(18, 25, 36, 0.52)' : 'rgba(255, 255, 255, 0.52)');
   assert.match(glass.filter, /blur/);
 });
 
