@@ -67,15 +67,17 @@ test('回放工作台只在有片可看时展开，空态给出下一步', () =>
   assert.match(script, /dataset\?\.editor === 'idle'/);
 });
 
-test('浮在画面上的回放控制使用遮罩且不模糊，日期弹层让出安全区', () => {
-  assert.match(css, /--material-scrim:\s*rgba\(5,6,15,\.88\)/);
-  assert.match(css, /--glass:\s*rgba\(186,214,247,\.12\)/);
-  assert.match(css, /--cta:\s*#ffffff/);
-  assert.match(css, /#export-range \{[^}]*background:var\(--cta\); border-radius:var\(--radius-pill\)/);
+test('浮在画面上的回放控制使用深色轻量液态玻璃，日期弹层让出安全区', () => {
+  assert.match(css, /--material-scrim:\s*rgba\(14,18,28,\.60\)/);
+  assert.match(css, /--glass:\s*rgba\(38,46,62,\.46\)/);
+  assert.match(css, /--cta:\s*#0071e3/);
+  assert.match(css, /--on-cta:\s*#ffffff/);
+  assert.match(css, /--glass-media-blur:\s*blur\(12px\) saturate\(160%\)/);
+  assert.match(css, /#export-range \{[^}]*background-color:var\(--cta\);[^}]*border-radius:var\(--radius-pill\)/);
   const header = '@media (orientation: landscape) and (max-height: 540px) and (min-width: 568px) and (max-width: 1023px) {';
   const landscape = css.slice(css.lastIndexOf(header));
   const block = landscape.slice(0, landscape.indexOf('\n@media'));
-  assert.match(block, /\.replay-control-panel \{[^}]*background: var\(--material-scrim\)[^}]*backdrop-filter: none/);
+  assert.match(block, /\.replay-control-panel \{[^}]*background-color: var\(--material-scrim\)[^}]*backdrop-filter: var\(--glass-media-blur\)/);
   assert.match(block, /\.player-placeholder \{[^}]*justify-content: flex-start/);
   assert.match(block, /\.app-dialog \{[^}]*var\(--safe-left\)[^}]*var\(--safe-bottom\)/);
   assert.match(block, /\.app-dialog:has\(\.calendar-control\) \{[^}]*var\(--safe-left\)/);
@@ -83,32 +85,36 @@ test('浮在画面上的回放控制使用遮罩且不模糊，日期弹层让�
   assert.match(block, /\.app-dialog:has\(\.calendar-control\) > \.dialog-body \{[^}]*overflow-y: auto/);
   assert.match(block, /\.calendar-grid \{[^}]*overflow-y: auto/);
   assert.match(css, /#export-range:disabled:not\(\[aria-busy='true'\]\)/);
-  assert.match(css, /max-width: 1023px\) and \(prefers-reduced-transparency: reduce\) \{\s*\.precision-layout #view-replay\.focus-replay \.replay-topbar,\s*\.precision-layout #view-replay\.focus-replay \.replay-control-panel \{ background: var\(--surface\)/);
+  assert.match(css, /max-width: 1023px\) and \(prefers-reduced-transparency: reduce\) \{\s*\.precision-layout #view-replay\.focus-replay \.replay-topbar,\s*\.precision-layout #view-replay\.focus-replay \.replay-control-panel \{ background-color: var\(--media-surface\)/);
 });
 
 test('动效集中在 token，时间尺不被动效拖慢，减少动效时停掉位移和循环', () => {
   assert.match(css, /--motion-distance:\s*6px/);
-  assert.match(css, /--motion-press:\s*\.97/);
+  assert.match(css, /--motion-press:\s*\.94/);
+  assert.match(css, /--motion-press-x:\s*1\.04/);
+  assert.match(css, /--motion-press-y:\s*\.94/);
+  assert.match(css, /--ease-spring:\s*linear\(/);
   assert.match(css, /--ease-release:\s*cubic-bezier\(\.16,1\.04,\.32,1\)/);
   assert.match(css, /button:not\(:disabled\):active \{ transform: scale\(var\(--motion-press\)\); \}/);
-  assert.match(css, /button:disabled \{ transform: none; \}/);
+  assert.match(css, /transform: scale\(var\(--motion-press-x\), var\(--motion-press-y\)\);/);
+  assert.match(css, /button:disabled \{ transform: none;/);
   assert.doesNotMatch(css, /transition:\s*all\b/);
   assert.match(css, /\.view\.active \{ animation: motion-view var\(--dur\) var\(--ease\) both; \}/);
   assert.match(css, /\.app-dialog\[open\]::backdrop \{ animation: motion-fade var\(--dur\) var\(--ease\) both; \}/);
   assert.match(css, /\.overview-cursor,\.overview-selection,\.time-cursor,\.range-overlay[^}]*transition: none; animation: none/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \*, \*::before, \*::after, \*::backdrop \{ animation: none !important; transition: none !important;/);
-  assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.player-placeholder\[data-state='loading'\] \.preview-emblem \{ animation: none; \}\s*button:not\(:disabled\):active \{ transform: none; \}/);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{[\s\S]*button:not\(:disabled\):active[\s\S]*\{ transform: none; filter: none; \}/);
 });
 
 test('桌面设置单独滚动，降低透明度盖过顶栏玻璃', () => {
   assert.match(css, /body\.precision-layout\[data-view='settings'\] \.workspace-main \{ overflow-x: hidden; overflow-y: auto; overscroll-behavior-y: contain; \}/);
   assert.match(css, /body\.precision-layout\[data-view='replay'\] \.workspace-main \{[^}]*overflow:hidden/);
-  const glass = css.lastIndexOf('background: var(--glass); box-shadow: none;');
+  const glass = css.lastIndexOf('background-color: var(--glass); background-image: var(--glass-sheen); box-shadow: var(--glass-shadow);');
   const reduce = css.lastIndexOf('@media (min-width: 1024px) and (prefers-reduced-transparency: reduce)');
   assert.ok(glass > 0 && reduce > glass, '降低透明度写在桌面顶栏玻璃之后');
-  assert.match(css.slice(reduce), /\.precision-layout \.side-nav \{ background: var\(--surface\); -webkit-backdrop-filter: none; backdrop-filter: none; \}/);
+  assert.match(css.slice(reduce), /\.precision-layout \.side-nav \{ background-color: var\(--surface\); background-image: none; -webkit-backdrop-filter: none; backdrop-filter: none; \}/);
   const solid = css.lastIndexOf('@media (prefers-reduced-transparency: reduce) {');
-  assert.ok(solid > css.lastIndexOf('background: var(--glass-light);'));
-  assert.match(css.slice(solid), /\.precision-layout \.task-tabs,[\s\S]*\.empty-card \{ background: var\(--surface\)/);
+  assert.ok(solid > css.lastIndexOf('background-color: var(--glass-light);'));
+  assert.match(css.slice(solid), /\.precision-layout \.task-tabs,[\s\S]*background-color: var\(--surface\)/);
   assert.match(css.slice(solid), /\.task-tabs button\[aria-selected='true'\] \{ background: var\(--surface2\); \}/);
 });

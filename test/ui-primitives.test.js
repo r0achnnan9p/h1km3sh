@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration } from '../public/ui-primitives.js';
+import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, createScrollCollapse } from '../public/ui-primitives.js';
 class Element {
   children = []; attributes = {}; listeners = {};
   append(...nodes) { this.children.push(...nodes); }
@@ -59,4 +59,76 @@ test('brand, favicon, Apple touch and PWA manifest share the selected v2 icon', 
 
 test('clip durations omit zero units while retaining seconds and hours precisely', () => {
   for (const [ms, text] of [[10000, '10秒'], [60000, '1分'], [65000, '1分5秒'], [3600000, '1小时'], [3610000, '1小时10秒'], [3661000, '1小时1分1秒']]) assert.equal(formatClipDuration(ms), text);
+});
+
+test('createScrollCollapse handles threshold, hysteresis, focusin, canCollapse guard, reset, and destroy', () => {
+  const makeTarget = () => {
+    const classes = new Set();
+    const listeners = new Map();
+    return {
+      listeners,
+      classList: {
+        toggle(name, force) { if (force) classes.add(name); else classes.delete(name); },
+        contains(name) { return classes.has(name); },
+      },
+      addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); },
+      removeEventListener(type, fn) { listeners.get(type)?.delete(fn); },
+      emit(type, event = {}) { for (const fn of listeners.get(type) || []) fn({ target: this, currentTarget: this, ...event }); },
+    };
+  };
+  const navA = makeTarget(), navB = makeTarget();
+  const scroller = Object.assign(makeTarget(), { scrollTop: 0 });
+  const scrollTo = top => { scroller.scrollTop = top; scroller.emit('scroll', { currentTarget: scroller }); };
+  let allowed = true;
+  const events = [];
+  const ctl = createScrollCollapse({
+    navs: [navA, navB],
+    scrollers: [scroller],
+    canCollapse: () => allowed,
+    threshold: 24,
+    delta: 8,
+    onChange: state => events.push(state),
+  });
+  assert.equal(ctl.isCompact(), false);
+  scrollTo(20);
+  assert.equal(ctl.isCompact(), false, 'below threshold stays expanded');
+  scrollTo(26);
+  assert.equal(ctl.isCompact(), false, 'crossing threshold below anchor + delta waits for hysteresis');
+  scrollTo(28);
+  assert.equal(ctl.isCompact(), true, 'crossing threshold + delta collapses navs');
+  assert.equal(navA.classList.contains('nav-compact'), true);
+  assert.equal(navB.classList.contains('nav-compact'), true);
+  scrollTo(40);
+  scrollTo(36);
+  assert.equal(ctl.isCompact(), true, 'upward jitter below delta keeps compact state');
+  scrollTo(30);
+  assert.equal(ctl.isCompact(), false, 'scrolling up >= delta expands navs');
+  scrollTo(80);
+  assert.equal(ctl.isCompact(), true);
+  scrollTo(12);
+  assert.equal(ctl.isCompact(), false, 'returning near top expands navs');
+  scrollTo(60);
+  assert.equal(ctl.isCompact(), true);
+  navA.emit('focusin');
+  assert.equal(ctl.isCompact(), false, 'focusin expands navs');
+  scrollTo(68);
+  assert.equal(ctl.isCompact(), true);
+  allowed = false;
+  ctl.sync();
+  assert.equal(ctl.isCompact(), false, 'sync expands when canCollapse turns false');
+  scrollTo(90);
+  assert.equal(ctl.isCompact(), false, 'stays expanded while canCollapse is false');
+  allowed = true;
+  scroller.scrollTop = 90;
+  ctl.reset(true);
+  assert.equal(ctl.isCompact(), false, 'reset expands and re-seeds anchor at current scrollTop');
+  scrollTo(94);
+  assert.equal(ctl.isCompact(), false, 'does not immediately re-collapse before delta after reset');
+  scrollTo(98);
+  assert.equal(ctl.isCompact(), true);
+  ctl.destroy();
+  assert.equal(ctl.isCompact(), false);
+  assert.equal(navA.classList.contains('nav-compact'), false);
+  assert.equal(scroller.listeners.get('scroll').size, 0);
+  assert.ok(events.length >= 6);
 });

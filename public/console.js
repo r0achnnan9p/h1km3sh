@@ -1,6 +1,6 @@
 import { createPrecisionTimeline } from './precision-timeline.js';
 import { createOutputDownload } from './output-download.js';
-import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, createSlidingNavigation } from './ui-primitives.js';
+import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, createSlidingNavigation, createScrollCollapse } from './ui-primitives.js';
 import { createUploadAccounts } from './upload-accounts.js';
 import { createOutputPlayers } from './output-player.js';
 import { activeDialog, dismissActiveDialog, createDiscardGuard, openDialog, labelledInput, bindEnterConfirm, normalizeMp4Name, rangeTimeMs, openCalendar, enhanceTimeInput } from './touch-controls.js';
@@ -294,6 +294,7 @@ function navigate(view, updateHistory = true) {
     }
     document.querySelectorAll('[data-view]').forEach(button => { button.classList.toggle('active', button.dataset.view === view); button.setAttribute('aria-current', button.dataset.view === view ? 'page' : 'false'); });
     if (changedView) { window.scrollTo(0, 0); const scrollRoot = document.querySelector('.workspace-main'); if (scrollRoot) scrollRoot.scrollTop = 0; }
+    if (typeof navScrollCollapse !== 'undefined') navScrollCollapse?.reset();
     if (typeof slidingNavigation !== 'undefined') slidingNavigation?.sync();
     if (typeof desktopSlidingNavigation !== 'undefined') desktopSlidingNavigation?.sync();
     if (typeof syncReplayControls === 'function') syncReplayControls();
@@ -322,6 +323,36 @@ function navigate(view, updateHistory = true) {
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.view)));
 const slidingNavigation = createSlidingNavigation({ nav: document.querySelector('.mobile-nav'), activate: view => navigate(view) });
 const desktopSlidingNavigation = createSlidingNavigation({ nav: document.querySelector('.side-nav'), activate: view => navigate(view), drag: false });
+const collapseNavTargets = [document.querySelector('.mobile-nav'), document.querySelector('.side-nav')].filter(Boolean);
+let collapseAnimFrame = 0;
+function syncCollapseTransition() {
+  if (typeof cancelAnimationFrame === 'function' && collapseAnimFrame) cancelAnimationFrame(collapseAnimFrame);
+  for (const nav of collapseNavTargets) nav.classList.add('nav-collapsing');
+  const syncNow = () => { slidingNavigation?.sync(); desktopSlidingNavigation?.sync(); };
+  syncNow();
+  if (typeof requestAnimationFrame !== 'function') {
+    for (const nav of collapseNavTargets) nav.classList.remove('nav-collapsing');
+    return;
+  }
+  const startedAt = performance.now();
+  const tick = () => {
+    syncNow();
+    if (performance.now() - startedAt < 420) {
+      collapseAnimFrame = requestAnimationFrame(tick);
+    } else {
+      collapseAnimFrame = 0;
+      for (const nav of collapseNavTargets) nav.classList.remove('nav-collapsing');
+      syncNow();
+    }
+  };
+  collapseAnimFrame = requestAnimationFrame(tick);
+}
+const navScrollCollapse = createScrollCollapse({
+  navs: collapseNavTargets,
+  scrollers: [document.querySelector('.workspace-main'), $('library-scroll'), $('task-export-panel'), $('task-upload-panel'), $('view-replay')].filter(Boolean),
+  canCollapse: () => !(document.body.dataset.view === 'replay' && $('view-replay')?.dataset.editor === 'ready'),
+  onChange: () => syncCollapseTransition(),
+});
 function setupReplayControls() {
   const view = $('view-replay'), panel = $('replay-control-panel'), topbar = view.querySelector('.replay-topbar');
   const applyVisibility = visible => {
@@ -612,6 +643,7 @@ function syncReplayWorkbench() {
       void view.offsetWidth;
       view.classList.add('editor-reveal');
     } else view.classList?.remove?.('editor-reveal');
+    if (next === 'ready' && typeof navScrollCollapse !== 'undefined') navScrollCollapse?.reset();
   }
   const button = $('replay-empty-action');
   if (!button?.dataset) return;
@@ -2027,6 +2059,7 @@ function selectTaskTab(upload, focus = false) {
   if (window.matchMedia?.('(min-width: 1024px)').matches) { taskFeeds.exports.resume(); taskFeeds.uploads.resume(); }
   else (upload ? taskFeeds.uploads : taskFeeds.exports).resume();
   revealSubmittedTask();
+  if (typeof navScrollCollapse !== 'undefined') navScrollCollapse?.reset();
 }
 function syncTaskLayout() { selectTaskTab($('task-tab-upload').getAttribute('aria-selected') === 'true'); }
 window.addEventListener('resize', syncTaskLayout);
