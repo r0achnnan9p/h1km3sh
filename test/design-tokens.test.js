@@ -41,3 +41,15 @@ test('console CSS feature queries are balanced so later responsive and precision
   for(const name of ['console.css','touch-controls.css'])checkCssStructure(fs.readFileSync(new URL(name,publicDir),'utf8'));
   for(const broken of ['@supports not ((backdrop-filter: var(--glass-blur); } }','.x{color:var(--text);','.x{transform:translateX(0];}'])assert.throws(()=>checkCssStructure(broken));
 });
+
+test('液态玻璃同时声明系统浅色与深色令牌，降低透明度有实色回退', () => {
+  const css = fs.readFileSync(new URL('console.css', publicDir), 'utf8');
+  assert.match(css, /color-scheme: light dark/);
+  assert.match(css, /@media \(prefers-color-scheme: dark\) \{\s*:root \{/);
+  for (const token of ['--bg', '--surface', '--text', '--muted', '--accent', '--on-accent', '--glass', '--glass-strong', '--glass-edge', '--material-scrim']) {
+    assert.match(css, new RegExp(token + ':\\s*[^;]+;'), token + ' light');
+    const dark = css.slice(css.indexOf('@media (prefers-color-scheme: dark)'));
+    assert.match(dark, new RegExp(token + ':\\s*[^;]+;'), token + ' dark');
+  }
+  assert.match(css, /@media \(prefers-reduced-transparency: reduce\) \{[\s\S]*background: var\(--surface\)[\s\S]*backdrop-filter: none/);
+});

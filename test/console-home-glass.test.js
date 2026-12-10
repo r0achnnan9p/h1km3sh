@@ -68,9 +68,12 @@ test('回放工作台只在有片可看时展开，空态给出下一步', () =>
 });
 
 test('浮在画面上的回放控制使用遮罩且不模糊，日期弹层让出安全区', () => {
+  assert.match(css, /--material-scrim:\s*rgba\(244,247,252,\.92\)/);
   assert.match(css, /--material-scrim:\s*rgba\(5,6,15,\.88\)/);
-  assert.match(css, /--glass:\s*rgba\(186,214,247,\.12\)/);
-  assert.match(css, /--cta:\s*#ffffff/);
+  assert.match(css, /--glass:\s*rgba\(255,255,255,\.52\)/);
+  assert.match(css, /--glass:\s*rgba\(18,25,36,\.52\)/);
+  assert.match(css, /--cta:\s*#0067c8/);
+  assert.match(css, /--cta:\s*#8ab8ff/);
   assert.match(css, /#export-range \{[^}]*background:var\(--cta\); border-radius:var\(--radius-pill\)/);
   const header = '@media (orientation: landscape) and (max-height: 540px) and (min-width: 568px) and (max-width: 1023px) {';
   const landscape = css.slice(css.lastIndexOf(header));
