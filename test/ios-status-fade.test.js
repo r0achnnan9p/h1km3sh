@@ -51,7 +51,7 @@ test('clearance defaults to zero, is capped by an existing spacing token and fol
 });
 
 test('top padding and bounded pane heights account for the same clearance exactly once', () => {
-  assert.match(css, /padding:calc\(max\(12px,var\(--safe-top\)\) \+ var\(--status-bar-blur-gap\)\) max\(var\(--space-4\),var\(--safe-right\)\) calc\(68px \+ var\(--safe-bottom\)\)/);
+  assert.match(css, /padding:calc\(max\(12px,var\(--safe-top\)\) \+ var\(--status-bar-blur-gap\)\) max\(var\(--space-4\),var\(--safe-right\)\) calc\(72px \+ max\(8px,calc\(var\(--safe-bottom\) - 14px\)\)\)/);
   assert.match(css, /padding-top:calc\(max\(8px,var\(--safe-top\)\) \+ var\(--status-bar-blur-gap\)\)/);
   // Replay now derives the remaining height through the flex shell. Subtracting
   // the same safe-area/fade formula again from the child would reintroduce the
@@ -63,7 +63,7 @@ test('top padding and bounded pane heights account for the same clearance exactl
   assert.ok(replayPadding);
   assert.equal((replayPadding.match(/--status-bar-blur-gap/g) || []).length, 1);
   assert.match(replayPadding, /^calc\(max\(var\(--space-3\),var\(--safe-top\)\) \+ var\(--status-bar-blur-gap\)\)/);
-  assert.match(replayPadding, /calc\(68px \+ var\(--safe-bottom\)\)/);
+  assert.match(replayPadding, /calc\(72px \+ max\(8px,calc\(var\(--safe-bottom\) - 14px\)\)\)/);
   assert.match(css, /--space-3:\s*12px/);
   assert.match(css, /padding-top:calc\(max\(var\(--space-2\),var\(--safe-top\)\) \+ var\(--status-bar-blur-gap\)\)/);
   assert.match(css, /--space-2:\s*8px/);
@@ -71,7 +71,7 @@ test('top padding and bounded pane heights account for the same clearance exactl
   assert.ok(replayPanes.length > 0);
   assert.match(replayPanes[0][1], /flex:\s*1;[\s\S]*min-height:\s*0;\s*height:\s*auto/);
   for (const [, pane] of replayPanes) assert.doesNotMatch(pane, /(?:height|min-height|max-height|padding):[^;]*(?:--safe-|--status-bar-blur-gap)/);
-  assert.match(css, /bottom:0; height:calc\(64px \+ var\(--safe-bottom\)\)/, 'bottom rail geometry is unchanged');
+  assert.match(css, /bottom:max\(8px,calc\(var\(--safe-bottom\) - 14px\)\);\s*max-width:440px; margin-inline:auto; height:64px;/, 'floating bottom capsule geometry stays aligned with safe area');
 });
 
 test('diagnostic text and close target also stay below the system fade without altering the safe-area reading', () => {

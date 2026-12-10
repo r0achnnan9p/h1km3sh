@@ -383,15 +383,16 @@ test('standalone viewport geometry remains visible during resize and stable duri
     assert.equal(after.scale, 1, label + ': page scale');
     assert.equal(after.scrollY, 0, label + ': page scroll');
   };
+  const navInset = sb => Math.max(8, sb - 14);
   const visible = (g, label) => {
-    const top=g.offsetTop, bottom=top+g.visualHeight;
+    const top=g.offsetTop, bottom=top+g.visualHeight, inset=navInset(g.safeBottom);
     assert.ok(g.nav.y >= top, label + ': nav top visible');
-    assert.ok(g.nav.y+g.nav.height <= bottom+0.5, label + ': 通栏底条包含安全区且不超出屏幕');
-    assert.equal(g.nav.height,64+g.safeBottom,label + ': 安全区只增加底条背景高度');
-    assert.equal(g.nav.x,0,label + ': 底条从屏幕左缘开始');
+    assert.ok(g.nav.y+g.nav.height <= bottom-inset+1, label + ': 悬浮底栏让出底部偏移且不超出屏幕');
+    assert.equal(g.nav.height, 64, label + ': 悬浮底栏固定为 64px 高度');
+    assert.ok(g.nav.x >= 12, label + ': 悬浮底栏离开屏幕左缘至少 12px');
     for(const button of g.buttons) {
       assert.ok(button.width >= 44 && button.height >= 44, label + ': complete 44px target');
-      assert.ok(button.y >= top && button.y+button.height <= bottom-g.safeBottom, label + ': 按钮完整显示且避开底部安全区');
+      assert.ok(button.y >= top && button.y+button.height <= bottom-inset+1, label + ': 按钮完整显示且避开底部安全区');
     }
   };
   await device(430, 873);
@@ -415,7 +416,7 @@ test('standalone viewport geometry remains visible during resize and stable duri
     await device(width, 873);
     const before = await geometry();
     visible(before, width + ': short');
-    assert.equal(before.nav.y + before.nav.height, 873);
+    assert.ok(Math.abs((before.nav.y + before.nav.height) - (873 - navInset(before.safeBottom))) <= 1);
     await device(width, 932);
     const full = await geometry(); visible(full, width + ': full');
     assert.equal(full.nav.y - before.nav.y, 59, 'real visible area growth moves nav to its new safe edge');
@@ -447,15 +448,16 @@ test('standalone viewport geometry remains visible during resize and stable duri
   await b.evaluate(`const video=document.getElementById('replay-player'); video.srcObject.getTracks().forEach(track=>track.stop()); video.srcObject=null; video.removeAttribute('src'); video.load();`);
   await sleep(100); stable(beforeVideo, await geometry(), 'empty video', ['nav','video','header']);
   await device(430, 800);
-  visible(await geometry(), '800px real resize');
-  assert.equal((await geometry()).nav.y + 64 + 34, 800, 'an unrelated height resize is not frozen');
+  const g800 = await geometry();
+  visible(g800, '800px real resize');
+  assert.ok(Math.abs((g800.nav.y + g800.nav.height) - (800 - navInset(g800.safeBottom))) <= 1, 'an unrelated height resize is not frozen');
   // Synthetic visual-only resize and offset: layout stays 932px. The actual
   // visualViewport fields are overridden solely to exercise offset handling.
   await device(430, 932);
   for (const [height, offsetTop] of [[873,0], [800,30], [700,80]]) {
     await b.evaluate(`Object.defineProperties(visualViewport,{height:{configurable:true,value:${height}},offsetTop:{configurable:true,value:${offsetTop}}});visualViewport.dispatchEvent(new Event('scroll'));`);
     await sleep(100); const g=await geometry();
-    assert.equal(g.nav.y+g.nav.height, 932, 'keyboard visual reports cannot add status-bar padding to shell navigation');
+    assert.ok(Math.abs((g.nav.y + g.nav.height) - (932 - navInset(g.safeBottom))) <= 1, 'keyboard visual reports cannot add status-bar padding to shell navigation');
     const snapshot=await b.evaluate(`JSON.parse(document.getElementById('debug-mark-viewport').textContent.split('\\n')[0].slice(9))`);
     assert.equal(snapshot.visual[1],height,'real browser HUD shows visual height');
     assert.equal(snapshot.visual[3],offsetTop,'real browser HUD shows offset');
@@ -517,7 +519,8 @@ test('standalone viewport geometry remains visible during resize and stable duri
   await b.evaluate(`Object.defineProperty(navigator,'standalone',{configurable:true,value:false}); window.dispatchEvent(new Event('resize'));`);
   await device(430, 873);
   assert.equal(await b.evaluate(`document.documentElement.classList.contains('standalone-viewport')`), false, 'ordinary Safari remains on native viewport geometry');
-  assert.equal((await geometry()).nav.y + 64 + 34, 873);
+  const ordinary = await geometry();
+  assert.ok(Math.abs((ordinary.nav.y + ordinary.nav.height) - (873 - navInset(ordinary.safeBottom))) <= 1);
   for (const width of [1024, 1440, 1920]) {
     await device(width, 1080, 1080);
     assert.equal(await b.evaluate(`getComputedStyle(document.querySelector('.mobile-nav')).display`), 'none', 'desktop retains its own navigation');
@@ -739,7 +742,8 @@ test('narrow browser tabs retain identical rail geometry with and without a cont
     assert.ok(results[0].contentWidth>results[1].contentWidth, 'classic scrollbar must actually consume content width');
     for (const result of results) {
       assert.equal(result.shell,'console-shell');
-      assert.equal(result.shellBackground,'none','Precision 原型使用稳定的深色底');
+      assert.notEqual(result.shellBackground,'none','液态玻璃底面提供环境光渐变');
+      assert.equal(result.shellBackground,results[0].shellBackground,'环境光渐变不因滚动条出现而改变');
       assert.ok(result.shellAttachment.split(',').every(value=>value.trim()==='scroll')); 
       assert.equal(result.rootScroll,false, `${width}: only the content container may scroll`);
       for (const key of ['left','right','top','width','height']) assert.ok(Math.abs(result[key]-results[0][key])<0.5, `${width}: ${key} remains stable`);
@@ -802,7 +806,7 @@ test('iOS cold-start regression: short dynamic/fixed viewport still fills the la
   };
   // Removing only the iOS class restores the old under-filled shell: 873+59=932.
   await b.evaluate(`document.documentElement.classList.remove('standalone-viewport')`);
-  const before=await geometry(); assert.equal(before.shell.height,873); assert.equal(before.nav.bottom,873);
+  const before=await geometry(); assert.equal(before.shell.height,873); assert.ok(Math.abs(before.nav.bottom-853)<=1);
   await capture('ios27-before-synthetic');
   await b.evaluate(`window.dispatchEvent(new Event('resize'))`); await sleep(100);
   const evidence=[];
@@ -811,12 +815,12 @@ test('iOS cold-start regression: short dynamic/fixed viewport still fills the la
     const g=await geometry(); evidence.push(g);
     assert.equal(g.innerHeight,873); assert.equal(g.visualHeight,873);
     assert.equal(g.appHeight,'100lvh'); assert.equal(g.shell.height,932);
-    assert.equal(g.shell.y,0); assert.equal(g.nav.bottom,932); assert.equal(g.nav.height,98);
+    assert.equal(g.shell.y,0); assert.ok(Math.abs(g.nav.bottom-912)<=1); assert.equal(g.nav.height,64);
     assert.equal(g.scrollY,0);
     assert.deepEqual(g.strip,{x:0,y:0,width:430,height:59,bottom:59});
     assert.deepEqual(g.stripStyle,{position:'fixed',background:themeBackground,pointerEvents:'none',filter:'none'});
     for(const button of g.buttons) {
-      assert.ok(button.width>=44 && button.height>=44 && button.bottom<=898 && button.hit,'full button target above the one 34px safety inset');
+      assert.ok(button.width>=44 && button.height>=44 && button.bottom<=913 && button.hit,'full button target above the safe bottom inset');
     }
     await capture('ios27-after-'+view+'-synthetic');
   }
@@ -832,9 +836,9 @@ test('iOS cold-start regression: short dynamic/fixed viewport still fills the la
     assert.equal((await geometry()).shell.height,932);
   }
   await b.evaluate(`document.querySelector('dialog[open]').close()`); await sleep(100);
-  assert.equal((await geometry()).nav.bottom,932); assert.equal((await geometry()).scrollY,0);
+  assert.ok(Math.abs((await geometry()).nav.bottom-912)<=1); assert.equal((await geometry()).scrollY,0);
   await b.evaluate(`window.dispatchEvent(new Event('pageshow'));window.dispatchEvent(new Event('orientationchange'))`); await sleep(100);
-  assert.equal((await geometry()).nav.bottom,932,'resume/rotation events do not reapply short JS heights');
+  assert.ok(Math.abs((await geometry()).nav.bottom-912)<=1,'resume/rotation events do not reapply short JS heights');
   // CSS fullscreen fallback must use the same full-height shell on iOS.
   await b.evaluate(`document.querySelector('.mobile-nav button[data-view="replay"]').click();document.getElementById('view-replay').classList.add('replay-expanded')`); await sleep(100);
   assert.equal(await b.evaluate(`document.getElementById('view-replay').getBoundingClientRect().height`),932);
@@ -869,7 +873,7 @@ test('status-fade clearance moves four headings but never moves the shell or bot
       assert.equal(after.heading.y-before.heading.y,20,width+' '+view+' heading clearance');
       assert.equal(after.padding-before.padding,20);
       assert.deepEqual(after.shell,before.shell); assert.deepEqual(after.nav,before.nav);
-      assert.equal(after.nav.bottom,height); assert.equal(after.nav.height,98);
+      assert.ok(Math.abs(after.nav.bottom-(height-20))<=1); assert.equal(after.nav.height,64);
       if (view === 'library' || view === 'tasks') {
         assert.equal(after.pane.bottom, before.pane.bottom, 'bounded list bottom stays fixed');
         const withBanner = await b.evaluate(`(() => {
@@ -878,7 +882,7 @@ test('status-fade clearance moves four headings but never moves the shell or bot
           const scroller = document.querySelector('#view-library.active .library-scroll, #view-tasks.active .task-scroll:not([hidden])');
           const workspace = document.querySelector('.workspace-main');
           const result = {
-            bottom: scroller.getBoundingClientRect().bottom,
+            paddingBottom: parseFloat(getComputedStyle(scroller).paddingBottom),
             height: scroller.clientHeight,
             outerOverflow: workspace.scrollHeight - workspace.clientHeight
           };
@@ -886,7 +890,7 @@ test('status-fade clearance moves four headings but never moves the shell or bot
           return result;
         })()`);
         assert.ok(withBanner.height > 0, 'the list keeps a scrollable area');
-        assert.ok(withBanner.bottom <= after.nav.y, 'the offline notice must not push any list under the navigation');
+        assert.ok(withBanner.paddingBottom >= after.nav.height + 20 - 1, '列表底部预留超出悬浮底栏的安全滚通空间');
         assert.equal(withBanner.outerOverflow, 0, 'only the list should scroll');
       }
       assert.equal(after.scrollY,0);assert.equal(after.overflow,false);
@@ -1005,11 +1009,12 @@ test('iPhone 14 Pro Max replay keeps the export cue, safe landscape chrome and a
   const landscape = await b.evaluate(`(() => {
     const title = document.getElementById('preview-state-title').getBoundingClientRect();
     const panel = document.getElementById('replay-control-panel').getBoundingClientRect();
-    const filter = getComputedStyle(document.getElementById('replay-control-panel')).backdropFilter;
+    const cs = getComputedStyle(document.getElementById('replay-control-panel'));
+    const filter = cs.backdropFilter || cs.webkitBackdropFilter;
     return { titleBottom: title.bottom, panelTop: panel.top, filter, overflow: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1 };
   })()`);
   assert.ok(landscape.titleBottom <= landscape.panelTop + 1, `横屏状态应留在控制面上方 ${landscape.titleBottom} <= ${landscape.panelTop}`);
-  assert.equal(landscape.filter, 'none', '画面上的控制面不能模糊');
+  assert.match(landscape.filter, /blur\(12px\)/, '横屏控制面使用轻量级液态玻璃模糊');
   assert.equal(landscape.overflow, false, '横屏不能横向溢出');
 
   await tap(b, { x: 466, y: 40 });
@@ -1075,14 +1080,16 @@ test('iPhone 14 Pro Max replay keeps the export cue, safe landscape chrome and a
   const reduced = await b.evaluate(`(() => {
     const dialog = document.querySelector('dialog[open]');
     const backdrop = getComputedStyle(dialog, '::backdrop');
+    const pc = getComputedStyle(document.getElementById('replay-control-panel'));
     return { dialog: getComputedStyle(dialog).animationName, backdrop: backdrop.animationName,
       topbar: getComputedStyle(document.querySelector('.replay-topbar')).backgroundColor,
-      panel: getComputedStyle(document.getElementById('replay-control-panel')).backgroundColor };
+      panel: pc.backgroundColor, filter: pc.backdropFilter || pc.webkitBackdropFilter };
   })()`);
   assert.equal(reduced.dialog, 'none');
   assert.equal(reduced.backdrop, 'none');
   assert.equal(reduced.topbar, reduced.panel);
-  assert.match(reduced.topbar, /^rgb\(/);
+  assert.equal(reduced.topbar, 'rgb(22, 27, 36)');
+  assert.equal(reduced.filter, 'none');
   await b.evaluate(`document.querySelector('dialog[open] .dialog-close').click()`);
   await sleep(50);
   assert.equal(await b.evaluate("document.querySelector('dialog[open]') === null && document.activeElement.id === 'playback-context'"), true);
@@ -1143,15 +1150,15 @@ test('short desktop settings scroll to the cover save control and the top nav ho
   assert.equal(replay.scrolls, false);
   assert.equal(replay.fit, 'contain');
   assert.ok(replay.export <= replay.height && replay.timeline <= replay.height && replay.play <= replay.height, JSON.stringify(replay));
-  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'reduce' }] });
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-transparency', value: 'reduce' }] });
   await sleep(50);
   const reduced = await b.evaluate(`(() => { const nav = getComputedStyle(document.querySelector('.side-nav')); return { background: nav.backgroundColor, filter: nav.backdropFilter || nav.webkitBackdropFilter }; })()`);
-  assert.equal(reduced.background, 'rgb(47, 52, 62)');
+  assert.equal(reduced.background, 'rgb(27, 32, 41)');
   assert.equal(reduced.filter, 'none');
-  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }] });
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }, { name: 'prefers-reduced-transparency', value: 'no-preference' }] });
   await sleep(50);
   const glass = await b.evaluate(`(() => { const nav = getComputedStyle(document.querySelector('.side-nav')); return { background: nav.backgroundColor, filter: nav.backdropFilter || nav.webkitBackdropFilter }; })()`);
-  assert.equal(glass.background, 'rgba(186, 214, 247, 0.12)');
+  assert.equal(glass.background, 'rgba(38, 46, 62, 0.46)');
   assert.match(glass.filter, /blur/);
 });
 

@@ -106,7 +106,7 @@ export function createSlidingNavigation({ nav, activate, window = globalThis.win
     if (!box.width || !target.width) return;
     const first = buttons[0].getBoundingClientRect(), last = buttons.at(-1).getBoundingClientRect();
     const left = pointerX === null ? target.left : Math.max(first.left, Math.min(last.left, pointerX - target.width / 2));
-    nav.style.setProperty('--nav-selection-left', `${left - box.left}px`);
+    nav.style.setProperty('--nav-selection-left', `${left - box.left - (nav.clientLeft || 0)}px`);
     nav.style.setProperty('--nav-selection-width', `${target.width}px`);
     nav.classList.add('sliding-nav');
   };
@@ -145,4 +145,49 @@ export function createSlidingNavigation({ nav, activate, window = globalThis.win
   listen(window, 'resize', sync);
   sync();
   return { sync, destroy() { gesture = null; for (const detach of listeners) detach(); clearPreview(); nav.classList.remove('sliding-nav'); } };
+}
+
+export function createScrollCollapse({ navs = [], scrollers = [], canCollapse = () => true, threshold = 24, delta = 8, onChange = () => {} } = {}) {
+  const targets = navs.filter(Boolean);
+  const containers = scrollers.filter(Boolean);
+  if (!targets.length || !containers.length) return { reset() {}, sync() {}, isCompact: () => false, destroy() {} };
+  const anchors = new WeakMap();
+  const listeners = [];
+  let compact = false;
+  const listen = (node, type, callback, options) => { node.addEventListener(type, callback, options); listeners.push(() => node.removeEventListener(type, callback, options)); };
+  const setCompact = next => {
+    const value = Boolean(next);
+    if (value === compact) return;
+    compact = value;
+    for (const nav of targets) nav.classList.toggle('nav-compact', compact);
+    onChange(compact);
+  };
+  const onScroll = event => {
+    const node = event.currentTarget;
+    const top = Math.max(0, node?.scrollTop || 0);
+    if (!canCollapse()) { anchors.set(node, top); setCompact(false); return; }
+    if (top <= threshold) { anchors.set(node, top); setCompact(false); return; }
+    const anchor = anchors.has(node) ? anchors.get(node) : 0;
+    if (!compact) {
+      if (top < anchor) anchors.set(node, top);
+      else if (top - anchor >= delta) { anchors.set(node, top); setCompact(true); }
+    } else {
+      if (top > anchor) anchors.set(node, top);
+      else if (anchor - top >= delta) { anchors.set(node, top); setCompact(false); }
+    }
+  };
+  const reset = (forceExpand = true) => {
+    for (const node of containers) anchors.set(node, Math.max(0, node?.scrollTop || 0));
+    if (forceExpand || !canCollapse()) setCompact(false);
+  };
+  for (const node of containers) {
+    anchors.set(node, Math.max(0, node?.scrollTop || 0));
+    listen(node, 'scroll', onScroll, { passive: true });
+  }
+  for (const nav of targets) {
+    listen(nav, 'focusin', () => reset(true));
+    listen(nav, 'transitionend', event => { if (event.target === nav) onChange(compact); });
+  }
+  const sync = () => { if (!canCollapse()) setCompact(false); };
+  return { reset, sync, isCompact: () => compact, destroy() { setCompact(false); for (const detach of listeners) detach(); } };
 }

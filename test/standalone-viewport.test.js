@@ -77,7 +77,7 @@ test('shell and all layout panes share height; safe-area padding is not a shell 
   for (const line of css.split('\n').filter(line => line.includes('100dvh'))) {
     assert.ok(line.includes('--app-viewport-height: 100dvh') || line.includes('.app-dialog'), 'unshared app viewport: ' + line);
   }
-  assert.match(css, /\.precision-layout \.mobile-nav \{[^}]*bottom:0; height:calc\(64px \+ var\(--safe-bottom\)\)/);
+  assert.match(css, /\.precision-layout \.mobile-nav \{ height:64px; bottom:max\(8px,calc\(var\(--safe-bottom\) - 14px\)\); \}/);
 });
 
 test('status-bar sampling strip is a real, decorative, fixed solid edge, not a blur mask', () => {
