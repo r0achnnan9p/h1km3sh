@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const css = fs.readFileSync(new URL('../public/console.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-const prefix = '.precision-layout #view-replay.focus-replay';
+const prefix = '#view-replay.focus-replay';
 // These guard the shared CSS contract. Actual viewport geometry is verified in
 // a browser; a synthetic pixel budget cannot stand in for iPhone safe areas.
 function selectors(header) {
@@ -38,7 +38,7 @@ const style = selector => Object.assign({}, ...rules.filter(rule => rule.selecto
 const pixels = value => value?.startsWith('var(') ? parseFloat(style(':root')[value.slice(4, -1)]) : parseFloat(value);
 
 test('replay reserves the existing app viewport for a shrinking video and reachable controls', () => {
-  const shell = style("body.precision-layout[data-view='replay'] .workspace-main");
+  const shell = style("body[data-view='replay'] .workspace-main");
   const view = style(prefix + '.active');
   const editor = style(prefix + ' .replay-editor');
   const video = style(prefix + ' .video-card');
@@ -66,11 +66,13 @@ test('date, transport, time windows and split boundary actions retain finger-siz
 });
 
 test('landscape and fullscreen hide the whole chrome together and keep keyboard wake available', () => {
-  const idle = rules.filter(rule => rule.selector.includes('focus-replay') && rule.selector.includes("[data-chrome-idle='true']") && !rule.selector.includes("[data-chrome-overlay='false']"));
-  assert.ok(idle.some(rule => rule.selector.includes(':fullscreen')));
-  assert.ok(idle.some(rule => rule.conditions.some(condition => condition.includes('orientation:landscape'))));
+  const idle = rules.filter(rule => rule.selector.includes('focus-replay') && rule.selector.includes("[data-chrome-idle='true']") && !rule.selector.includes("[data-chrome-overlay='false']") && !rule.conditions.some(condition => /prefers-reduced-motion/.test(condition)));
+  assert.ok(idle.some(rule => rule.selector.includes(':fullscreen') && rule.selector.includes('.replay-topbar')));
+  assert.ok(idle.some(rule => rule.selector.includes(':fullscreen') && rule.selector.includes('.replay-control-panel')));
+  assert.ok(idle.some(rule => rule.conditions.some(condition => /orientation:\s*landscape/.test(condition)) && rule.selector.includes('.replay-topbar')));
+  assert.ok(idle.some(rule => rule.conditions.some(condition => /orientation:\s*landscape/.test(condition)) && rule.selector.includes('.replay-control-panel')));
   for (const rule of idle) {
-    assert.match(rule.selector, /:is\(\.replay-topbar,\.replay-control-panel\)/);
+    assert.match(rule.selector, /\.(?:replay-topbar|replay-control-panel)/);
     assert.equal(rule.style.opacity, '0'); assert.equal(rule.style['pointer-events'], 'none');
     assert.notEqual(rule.style.display, 'none'); assert.notEqual(rule.style.visibility, 'hidden');
   }
@@ -94,14 +96,20 @@ test('narrow layouts can wrap dates and selection actions without hiding essenti
   assert.ok(narrow.some(rule => rule.selector.includes('.replay-actions:has(') && rule.style['flex-wrap'] === 'wrap'));
   const portrait = rules.filter(rule => rule.conditions.some(condition => condition.includes('(max-width:567px)')));
   assert.ok(portrait.some(rule => rule.selector === prefix + ' .replay-actions' && rule.style['grid-column'] === '1'));
-  const overlayRules = rules.filter(rule => rule.conditions.some(condition => condition.includes('max-height:540px')) && rule.selector.includes('focus-replay'));
-  assert.ok(overlayRules.length > 0);
-  for (const rule of overlayRules) {
+  const shortRules = rules.filter(rule => rule.conditions.some(condition => /max-height:\s*540px/.test(condition)) && rule.selector.includes('focus-replay'));
+  const phoneOverlays = shortRules.filter(rule => !rule.conditions.some(condition => /min-width:\s*1024px/.test(condition)));
+  const desktopShort = shortRules.filter(rule => rule.conditions.some(condition => /min-width:\s*1024px/.test(condition)));
+  assert.ok(phoneOverlays.length > 0);
+  assert.ok(desktopShort.length > 0);
+  for (const rule of phoneOverlays) {
     const widths = rule.conditions.flatMap(condition => [...condition.matchAll(/max-width:\s*(\d+)px/g)].map(match => Number(match[1])));
     assert.ok(widths.some(width => width <= 1023), 'phone-only overlay rules cannot match desktop widths');
   }
-  assert.equal(style('.precision-layout .app-reload').background, 'transparent');
-  assert.ok(pixels(style('.precision-layout .app-reload')['min-height']) >= 44);
+  for (const rule of desktopShort) {
+    assert.notEqual(rule.style.position, 'absolute', 'Regular W x Compact H compacts spacing without turning replay chrome into a phone overlay');
+  }
+  assert.equal(style('.app-reload').background, 'transparent');
+  assert.ok(pixels(style('.app-reload')['min-height']) >= 44);
   assert.doesNotMatch(css, /\.app-header\s+\.app-reload\s*\{[^}]*background:/);
 });
 
@@ -113,8 +121,8 @@ test('the single time ruler clips data proportionally and keeps edge labels insi
   const interval = style(prefix + ' :is(.overview-segment,.overview-gap,.overview-outside)');
   assert.equal(interval['min-width'], '0', 'short recordings and gaps must not be inflated');
   assert.equal(interval['pointer-events'], 'none');
-  assert.equal(style(".precision-layout .overview-tick small[data-edge='start']").transform, 'none');
-  assert.equal(style(".precision-layout .overview-tick small[data-edge='end']").transform, 'translateX(-100%)');
+  assert.equal(style(".overview-tick small[data-edge='start']").transform, 'none');
+  assert.equal(style(".overview-tick small[data-edge='end']").transform, 'translateX(-100%)');
   assert.doesNotMatch(css, /\.precision-scrubbing[^{}]*\{[^}]*(?:opacity:1|opacity:0)/,
     'no pointer gesture swaps in the legacy second time ruler');
 });

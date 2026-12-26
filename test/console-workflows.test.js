@@ -101,8 +101,8 @@ test('cover previews respect the gateway image CSP and account errors preserve e
 test('narrow replay keeps one page heading and visible selectors while other tabs retain their headings', async () => {
   const css = fs.readFileSync(new URL('../public/console.css', import.meta.url), 'utf8');
   assert.doesNotMatch(css, /workspace-header/);
-  assert.match(css, /\.precision-layout #view-replay\.focus-replay \.replay-topbar \{[^}]*display:flex/);
-  assert.match(css, /\.precision-layout #view-replay\.focus-replay \.playback-quick-controls \{[^}]*display:grid/);
+  assert.match(css, /#view-replay\.focus-replay \.replay-topbar \{[^}]*display:flex/);
+  assert.match(css, /#view-replay\.focus-replay \.playback-quick-controls \{[^}]*display:grid/);
   const { statusDashboardPage } = await import('../lib/status-dashboard.js'); const html = statusDashboardPage();
   assert.match(html, /<header[^>]*id="app-title"[^>]*><h1>录像回放<\/h1>/);
   assert.doesNotMatch(html, /<h1>回放<\/h1>/);

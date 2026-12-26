@@ -13,13 +13,13 @@
 | 操作与选中 | `--accent`、`--on-accent`、`--tint`、`--cta`、`--on-cta` | 午夜稿的主操作是白色胶囊配深色文字。选中、焦点和时间尺端点用同一冷色，不另做紫色或彩色装饰 |
 | 业务状态 | `--green`、`--warning`、`--coral` | 有录像／完成、需处理、错误／删除。状态同步使用文字、可理解的图标或读屏名称 |
 | 尺寸 | `--space-*`、`--control*`、`--radius-*` | 常用触控目标至少 44px，细指针辅助工具可以用 40px。面板、卡片、输入框和角标各用对应的圆角 |
-| 正文与数字 | `--font`、`--mono` | 正文用本机系统字体，控制台时间、时长、传输数据用本地 JetBrains Mono 或等宽后备字体 |
-| 静态玻璃 | `--glass`、`--glass-light`、`--glass-strong`、`--glass-edge`、`--glass-highlight`、`--glass-blur`、`--glass-shadow`、`--workspace-wash` | 导航、桌面控制条和弹层用高不透明度材质。模糊只作用于不覆盖画面的静态表面。`--glass-strong` 保证文字对比 |
-| 画面上的控件 | `--material-scrim` | 横屏和全屏浮层使用约 92% 的实色遮罩，不用背景模糊。时间尺和选区仍铺在 `--fill-well` 上 |
+| 正文与数字 | `--font`、`--mono`、`--text-*` | 正文用本机系统字体，时间、时长、传输数据用本地 JetBrains Mono 或等宽后备字体。全站字号统一引用 `rem`／`clamp()` 语义阶梯（`--text-caption-2` 0.6875rem 起，至 `--text-large-title` 与 `--text-scrub`），不使用低于 11px 的极小字；表单输入使用 `--text-input`（`max(16px, 1rem)`）兼顾系统大字号放大与 iOS Safari 防聚焦自动放大 |
+| 静态玻璃与滚动边缘 | `--glass`、`--glass-light`、`--glass-strong`、`--glass-edge`、`--glass-highlight`、`--glass-blur`、`--glass-shadow`、`--workspace-wash`、`--scroll-edge-size`、`--scroll-edge-top`、`--scroll-edge-bottom`、`--scroll-edge-both` | 导航、桌面控制条和弹层用高不透明度材质；模糊只作用于不覆盖画面的静态表面。静态滚动区（成片、任务、弹层正文、设置滚动容器）在对应方向存在被遮挡内容时启用 alpha 边缘渐隐（Scroll Edge Effect），到顶／到底自动解除 |
+| 画面上的控件 | `--material-scrim` | 横屏和全屏浮层使用约 92% 的实色遮罩，不用背景模糊或边缘渐隐。时间尺和选区仍铺在 `--fill-well` 上 |
 
 当前基色为午夜画布 `#05060f`、钢色面板 `#2f343e`、正文 `#d1e4fa`、次标签 `#c7d3ea` / `#9da7ba`、白色主导出 `#ffffff`。工具层只用 `rgba(186,214,247,.08)` 到 `.14` 的霜玻璃和 `rgba(186,215,247,.12)` 到 `.20` 的冷色描边。有录像、警告和错误仍用绿、黄、珊瑚。正文避免外部字体请求。可操作图标集中在 `public/ui-primitives.js` 的图标注册表，通过 `iconSvg()` 渲染。
 
-降低透明度时，玻璃和画面遮罩都回到 `--surface`，并关闭背景模糊。独立授权页继续使用 `lib/standalone-ui.js` 的实色基调，不引入视频工作区材质。入点和出点用按钮自身的时间和选中状态表示，选段区不写操作说明。导出核验中按钮保持 `aria-busy`，避免看起来像不可用。
+降低透明度时，玻璃和画面遮罩都回到 `--surface`，关闭背景模糊，同时关闭静态列表的滚动边缘渐隐遮罩。独立授权页继续使用 `lib/standalone-ui.js` 的实色基调（基准字号 `1rem`），不引入视频工作区材质。入点和出点用按钮自身的时间和选中状态表示，选段区不写操作说明。导出核验中按钮保持 `aria-busy`，避免看起来像不可用。
 
 | 组件 | 交互约定 |
 |---|---|
@@ -40,13 +40,35 @@
 
 ## 安装模式与布局边界
 
+### Size Classes 与 Layout Guides
+
+布局按可用视口空间而非设备类型划分，CSS 与 JS（`public/console.js` 的 `SIZE_CLASSES`）共用同一组语义断点：
+
+| Size Class | 媒体查询条件 | 典型窗口 | 导航与工作区 |
+|---|---|---|---|
+| **Compact W × Regular H** | `(max-width: 1023px) and (min-height: 541px)`（含窄屏 `max-width: 567px`） | iPhone 竖屏、窄窗分屏 | 底部通栏导航（`64px + var(--safe-bottom)`）；回放画面在上、控制区紧贴其下 |
+| **Compact W × Compact H** | `(orientation: landscape) and (max-height: 540px) and (min-width: 568px) and (max-width: 1023px)` | iPhone 横屏、极矮宽屏窗 | 回放隐藏常规底栏，顶部来源/日期与底部 `--material-scrim` 浮层控制面按 2.5s 闲置自动收起 |
+| **Regular W × Regular H** | `(min-width: 1024px) and (min-height: 541px)` | 桌面浏览器、iPad 宽屏 | 顶部胶囊导航；正文铺满剩余整屏高度，任务双栏并列，设置左右分栏 |
+| **Regular W × Compact H** | `(min-width: 1024px) and (max-height: 540px)` | 矮桌面窗口 | 保留紧凑顶部胶囊导航，压缩纵向留白并保持视频与列表可弹性收缩/滚动 |
+
+正交特性查询仅表达组件空间与用户偏好：弹层在 `(max-width: 600px)` 使用底部面板并支持标题下拉，大于 `600px` 使用居中原生 `<dialog>`；`prefers-reduced-motion`、`prefers-reduced-transparency` 与 `(hover: hover) and (pointer: fine)` 各自集中收口，并保持降低透明度规则位于材质定义之后。
+
+Layout Guides 语义变量定义在 `public/console.css` 的 `:root`：
+
+- `--layout-margin`：内容区水平外边距（Compact 默认 `--space-4`，Regular 默认 `--space-5`）。
+- `--layout-gap`：区块与面板间距，引用 `--space-*`。
+- `--readable-max-width`：仅用于纯文本/独立表单等阅读区域（默认 `640px`）；回放、成片与任务工作区在桌面端继续铺满整屏。
+- `--control-edge-inset`：配合安全区计算浮层控制面与视口边缘的水平安全间距。
+
+### 视口与安全区
+
 - 使用相对 `start_url` 与 `scope`、`display: standalone`、Apple touch icon 和 `viewport-fit=cover`，兼容根路径和带部署前缀的控制台。主屏启动颜色与页底一致。
 - `--app-viewport-height` 默认为 `100dvh`。iOS 窄屏安装模式的外壳使用显式高度与绝对定位，使用 `100lvh` 并保留 `100vh` 回退。正常内容滚动在工作区内。原生全屏、放大状态和普通浏览器仍使用各自的视口逻辑。
 - 刘海、底部主屏指示条和横屏两侧用 `--safe-*` 避让。iOS 27 安装模式的状态栏渐隐另用 `--status-bar-blur-gap` 在真实安全区之后避让 0–20px，标题增加的留白从有界内容区扣除；底栏位置保持稳定。已知 Safari 版本低于 27 时不启用，独立 WebView 缺少版本号时使用有界避让。
 - 播放控件、时间尺、导航拖动分别处理各自的手势。保留移动端已有的防误缩放、输入区文字选择和纵向滚动行为。键盘的可见高度只影响弹层，不覆盖整个应用高度。
-- 宽度 760–1023px 使用底栏与适度收束的内容区。1024px 起导航改为顶部胶囊，正文使用剩余高度。回放视频完整呈现，设置与任务使用并行面板。短横屏优先给录像画面留空间。
 - iPhone 14 Pro Max 的回放首页以 430×932 与 932×430 为基准。有可回放录像时，扣掉刘海、主屏指示条和 Safari 可见工具栏后的动态视口里，画面、播放、时间尺、入点、出点和导出要同时可见，首屏不靠纵向滚动寻找这些控件，也不横向溢出。没有镜头或当天没有录像时，这些剪辑控件收起，下一步留在画面中。触控目标保持 44px，画面用 `contain` 不裁切。低频配置可以进弹层，弹层内部可以滚动。
 - 浏览器缩放与视口模拟可检查断点、滚动和遮挡；iPhone 主屏幕冷启动、WebKit 键盘、Home 指示条与系统渐隐须在真实设备验收。
+- 主页面 viewport 允许用户缩放（不使用 `maximum-scale=1,user-scalable=no`），保留 `touch-action: manipulation` 与 `gesturestart/gesturechange` 防误触兜底。字号使用 `--text-*`（`rem`／`clamp()`）响应浏览器与系统字号缩放，带文字的控件行优先使用 `min-height`、`minmax(var(--control), auto)` 与换行布局避免大字号裁切。静态滚动区采用按需启用的 Scroll Edge Effect 区分固定控制栏与可滚内容；本项目当前无国际化需求，不作 RTL 逻辑属性改造。
 
 ## 快捷键与录像语义
 

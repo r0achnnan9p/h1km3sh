@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import fs from 'node:fs';
-import { iconSvg, setButtonIcon } from '../public/ui-primitives.js';
+import { iconSvg, setButtonIcon, SIZE_CLASSES } from '../public/ui-primitives.js';
 const code = fs.readFileSync(new URL('../public/console.js', import.meta.url),'utf8');
 class Element {
   style={}; children=[]; listeners={}; textContent=''; disabled=false; hidden=false; attrs={};
@@ -21,7 +21,7 @@ function harness() {
   const $=key=>{if(['selection-gap-warning','selection-gap-count'].includes(key)) return null;if(!elements.has(key)) { const element=new Element(); element.id=key; elements.set(key,element); } return elements.get(key);};
   const state={ busy:false, playbackSource:'mediamtx', selectedCamera:'D2', date:'2026-10-01', playbackSelectionVersion:1, configRevision:'fixture-revision', inMs:10000, outMs:20000, segments:[{startMs:10000,endMs:20000}], activeTaskCount:7 };
   const document={body:{dataset:{view:'replay'}},createElement:()=>new Element()};
-  const context=vm.createContext({ $,state,iconSvg,setButtonIcon,listCoverageGaps,AbortController,consoleSession:1,exportSubmission:null,pendingTaskFocus:null,document,
+  const context=vm.createContext({ SIZE_CLASSES,$,state,iconSvg,setButtonIcon,listCoverageGaps,AbortController,consoleSession:1,exportSubmission:null,pendingTaskFocus:null,document,
     window:{matchMedia:()=>({matches:false})},taskFeeds:{exports:{resume(){},reveal(){return false;}},uploads:{resume(){},reveal(){return false;}}},
     leaveReplayFullscreen:async()=>true, navigate:view=>{navigations.push(view);document.body.dataset.view=view;}, body:JSON.stringify, wallTime:ms=>'2026-10-01 12:00:'+String(ms/1000), api:async(url,options)=>{requests.push({url,options,payload:JSON.parse(options.body)});return url.includes('/upload/')?{job:{id:'fixture-upload'},status:'queued'}:{taskId:'fixture-export',status:'queued'};}, refreshState:async()=>{refreshes++;}, updateSelection(){$('export-range').disabled=state.busy;}, setTimeout(fn){timers.set(++id,fn);return id;}, clearTimeout(key){timers.delete(key);} });
   vm.runInContext(code.slice(code.indexOf('function hasPlaybackSelection('),code.indexOf('function invalidatePlaybackSelection(')),context);

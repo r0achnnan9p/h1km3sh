@@ -65,5 +65,6 @@ test('source/camera/date are compact independent controls with preserved navigat
  assert.ok(!markup.includes('id="playback-context-camera"'));
  const css=fs.readFileSync(new URL('../public/console.css',import.meta.url),'utf8');
  assert.match(css,/grid-template-columns: minmax\(0, 1.2fr\) minmax\(0, 1fr\) auto/);
- assert.match(css,/#quick-camera-select, #quick-source-select \{[^}]*min-height: 44px;[^}]*font-size: 16px/);
+ assert.match(css,/--text-input:\s*max\(16px,\s*1rem\)/);
+ assert.match(css,/#quick-camera-select, #quick-source-select \{[^}]*min-height: 44px;[^}]*font-size: var\(--text-input\)/);
 });

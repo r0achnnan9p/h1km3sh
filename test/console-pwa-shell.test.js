@@ -77,7 +77,7 @@ test('mobile nav contains touch drags while replay content and timeline keep the
   assert.match(css, /\.boundary-handle \{[^}]*touch-action: pan-y/);
   assert.doesNotMatch(css, /(?:^|\})\s*(?:html|body|\.console-shell)\s*\{[^}]*touch-action:\s*none/);
   const html = statusDashboardPage();
-  assert.match(html, /<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">/);
+  assert.match(html, /<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">/);
   assert.match(html, /id="quick-source-select"/);
   assert.match(html, /id="quick-camera-select"/);
 });

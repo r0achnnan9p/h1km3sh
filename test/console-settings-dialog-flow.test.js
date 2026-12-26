@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { iconSvg, setButtonIcon, createSettingsRow } from '../public/ui-primitives.js';
+import { iconSvg, setButtonIcon, createSettingsRow, SIZE_CLASSES } from '../public/ui-primitives.js';
 // 真实的 openDialog / labelledInput（public/touch-controls.js）+ 真实的设置详情渲染函数，只有 DOM 与网络是合成的。
 const script = fs.readFileSync(new URL('../public/console.js', import.meta.url), 'utf8');
 const touch = fs.readFileSync(new URL('../public/touch-controls.js', import.meta.url), 'utf8');
@@ -31,7 +31,7 @@ function harness(request, { desktop = false } = {}) {
   const $ = id => { if (!elements.has(id)) elements.set(id, new Node()); return elements.get(id); };
   const state = { dvrChannelRequestId: 0, segmentRequestId: 0, dvrChannels: {}, selectedChannel: '', inMs: null, outMs: null, segments: [] };
   const document = { body, activeElement: null, createElement: tag => new Node(tag), querySelector: () => null };
-  const context = vm.createContext({ settingsInline: null, Event, iconSvg, setButtonIcon, createSettingsRow, $, state, document, window: { innerWidth: desktop ? 1440 : 390, matchMedia: () => ({ matches: desktop }), innerHeight: 800, addEventListener() {}, removeEventListener() {} }, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+  const context = vm.createContext({ SIZE_CLASSES, settingsInline: null, Event, iconSvg, setButtonIcon, createSettingsRow, $, state, document, window: { innerWidth: desktop ? 1440 : 390, matchMedia: () => ({ matches: desktop }), innerHeight: 800, addEventListener() {}, removeEventListener() {} }, requestAnimationFrame: () => 0, cancelAnimationFrame() {},
     clearMarkedRange() {}, invalidatePlaybackSelection() {}, updateSelection() {}, setPlaybackNotice() {}, fillDvrDevices() {}, fillCameras() {}, notify() {}, body: JSON.stringify, loggedOut: message => logouts.push(message),
     requestJson: async (url, options) => { requests.push({ url, options }); return request(url, options); } });
   vm.runInContext(touch.replace(/^import .*;$/gm, '').replaceAll('export ', ''), context);

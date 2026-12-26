@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { bindKeyRepeat } from '../public/press-repeat.js';
 import { createTaskFeed } from '../public/task-presentation.js';
-import { iconSvg, setButtonIcon } from '../public/ui-primitives.js';
+import { iconSvg, setButtonIcon, SIZE_CLASSES } from '../public/ui-primitives.js';
 
 const script = fs.readFileSync(new URL('../public/console.js', import.meta.url), 'utf8');
 
@@ -114,7 +114,7 @@ function navigationHarness() {
   const scrolls = [], pushes = [], loads = [];
   const workspace = { scrollTop: 250 };
   const document = { body: { dataset: { view: 'replay' } }, querySelector: selector => selector === '.workspace-main' ? workspace : null, querySelectorAll: selector => selector === '[data-panel]' ? panels : buttons };
-  const context = vm.createContext({ document, location: { hash: '#replay' },
+  const context = vm.createContext({ SIZE_CLASSES, document, location: { hash: '#replay' },
     history: { pushState: (...args) => pushes.push(args) }, window: { scrollTo: (...args) => scrolls.push(args) },
     clearReplay() {}, settingsInline: null, outputFeed: null, outputPlayers: { pauseAll() {} }, activeDialog: null, notify() {},
     refreshOutputs: async () => loads.push('library'), refreshState: async () => loads.push('tasks'),

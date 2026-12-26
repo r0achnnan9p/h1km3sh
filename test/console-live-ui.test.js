@@ -352,7 +352,7 @@ test('transport HTML supplies Chinese accessible labels, icon visuals and 44px t
   assert.match(html, /id="playback-toggle"[^>]*tabindex="-1"[^>]*hidden inert/);
   assert.match(html, /id="playback-toggle-label" class="sr-only"/);
   assert.match(html, /id="player-time-label"[^>]*role="status"/);
-  const touchRule = css.match(/\.precision-layout #view-replay\.focus-replay \.transport-buttons > button \{([^}]+)\}/)?.[1];
+  const touchRule = css.match(/#view-replay\.focus-replay \.transport-buttons > button \{([^}]+)\}/)?.[1];
   assert.ok(touchRule);
   assert.match(touchRule, /min-width:var\(--control\)/); assert.match(touchRule, /min-height:var\(--control\)/);
   assert.ok(Number(css.match(/--control:\s*(\d+)px/)?.[1]) >= 44);

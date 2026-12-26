@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import { statusDashboardPage } from '../lib/status-dashboard.js';
 import { createReplayControls } from '../public/replay-controls.js';
+import { SIZE_CLASSES } from '../public/ui-primitives.js';
 const source=fs.readFileSync(new URL('../public/console.js',import.meta.url),'utf8');
 // Parse only element ancestry from the server-rendered shell; browser geometry is
 // verified separately. This catches duplicated controls and accidental reparenting.
@@ -81,7 +82,7 @@ function replayPresentation({width=932,height=430}={}){
  let now=0,next=0;const timers=new Map();
  const setTimer=(callback,delay)=>{const id=++next;timers.set(id,{callback,at:now+delay});return id;};
  const advance=milliseconds=>{const end=now+milliseconds;for(;;){const due=[...timers].filter(([,timer])=>timer.at<=end).sort((a,b)=>a[1].at-b[1].at)[0];if(!due)break;timers.delete(due[0]);now=due[1].at;due[1].callback();}now=end;};
- const context=vm.createContext({window,document,state,$:get,activeDialog:null,HTMLElement:Element,
+ const context=vm.createContext({SIZE_CLASSES,window,document,state,$:get,activeDialog:null,HTMLElement:Element,
   createReplayControls:options=>createReplayControls({...options,setTimer,clearTimer:id=>timers.delete(id)})});
  const begin=source.indexOf('function setupReplayControls()'),end=source.indexOf("document.querySelector('.skip-link')",begin);
  assert.ok(begin>=0&&end>begin,'replay presentation wiring is available');

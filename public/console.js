@@ -1,6 +1,6 @@
 import { createPrecisionTimeline } from './precision-timeline.js';
 import { createOutputDownload } from './output-download.js';
-import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, createSlidingNavigation } from './ui-primitives.js';
+import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, createSlidingNavigation, SIZE_CLASSES, setupScrollEdgeEffects } from './ui-primitives.js';
 import { createUploadAccounts } from './upload-accounts.js';
 import { createOutputPlayers } from './output-player.js';
 import { activeDialog, dismissActiveDialog, createDiscardGuard, openDialog, labelledInput, bindEnterConfirm, normalizeMp4Name, rangeTimeMs, openCalendar, enhanceTimeInput } from './touch-controls.js';
@@ -54,7 +54,7 @@ const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', y
 const dateParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 let toastTimer, clockTimer;
 const outputPlayers = createOutputPlayers({ resolveUrl: appPath, onNotice: notify, onPlay: () => $('replay-player').pause(), onOpen: (file, element) => {
-  if (window.matchMedia('(max-width: 1023px)').matches && element.closest('.output-card')) { openOutputDetails(file); return true; }
+  if (window.matchMedia(SIZE_CLASSES.compactWidth).matches && element.closest('.output-card')) { openOutputDetails(file); return true; }
   return false;
 } });
 const outputCards = new Map();
@@ -300,7 +300,7 @@ function navigate(view, updateHistory = true) {
     if (view === 'library') { outputFeed?.resume(); }
     if (view === 'library') refreshOutputs().catch(error => notify(error.message, true));
     if (view === 'tasks') refreshState().catch(() => {});
-    if (view === 'settings' && !settingsInline && window.matchMedia?.('(min-width: 1024px)').matches) {
+    if (view === 'settings' && !settingsInline && window.matchMedia?.(SIZE_CLASSES.regularWidth).matches) {
       openDvrSettings({ focusHeading: false });
     }
     if (view === 'settings') { if (typeof uploadAccounts !== 'undefined') uploadAccounts.refresh().catch(() => {}); loadSettings().catch(() => {}); loadCache().catch(() => {}); loadConsoleConfig().catch(() => {}); }
@@ -322,8 +322,12 @@ function navigate(view, updateHistory = true) {
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.view)));
 const slidingNavigation = createSlidingNavigation({ nav: document.querySelector('.mobile-nav'), activate: view => navigate(view) });
 const desktopSlidingNavigation = createSlidingNavigation({ nav: document.querySelector('.side-nav'), activate: view => navigate(view), drag: false });
+setupScrollEdgeEffects();
 function setupReplayControls() {
   const view = $('view-replay'), panel = $('replay-control-panel'), topbar = view.querySelector('.replay-topbar');
+  panel?.addEventListener?.('animationend', event => {
+    if (event.animationName === 'motion-sheet-enter') view.classList?.remove?.('editor-reveal');
+  });
   const applyVisibility = visible => {
     view.dataset.chromeIdle = String(!visible);
     for (const node of [panel, topbar]) {
@@ -419,7 +423,7 @@ function syncReplayControls() {
   const active = document.body.dataset.view === 'replay' && !document.hidden;
   const view = $('view-replay');
   const fullscreen = document.fullscreenElement === view || view.classList.contains('replay-expanded');
-  const landscape = window.matchMedia('(orientation: landscape) and (max-height: 540px) and (min-width: 568px) and (max-width: 1023px)').matches;
+  const landscape = window.matchMedia(SIZE_CLASSES.compactLandscape).matches;
   view.dataset.chromeOverlay = String(fullscreen || landscape);
   const context = `${active}:${fullscreen}:${landscape}`;
   if (syncReplayControls.context !== context) { syncReplayControls.context = context; replayControls.reset(); }
@@ -607,7 +611,7 @@ function syncReplayWorkbench() {
   });
   if (view.dataset.editor !== next) {
     view.dataset.editor = next;
-    if (next === 'ready' && view.classList?.remove) {
+    if (next === 'ready' && view.classList?.remove && view.classList?.contains?.('active') !== false) {
       view.classList.remove('editor-reveal');
       void view.offsetWidth;
       view.classList.add('editor-reveal');
@@ -1866,7 +1870,7 @@ function makeOutputCard(file) {
       const download = createOutputDownload({ file, document, resolveUrl: appPath, openDialog: (...args) => openDialog(...args), onNotice: message => notify(message) });
       actions.append(download.element);
       addOutputIconButton(actions, '更多操作', 'more', () => {
-        if (window.matchMedia?.('(max-width: 1023px)').matches) { openOutputDetails(card.outputFile); return; }
+        if (window.matchMedia?.(SIZE_CLASSES.compactWidth).matches) { openOutputDetails(card.outputFile); return; }
         const current = card.outputFile, sheet = openDialog('成片操作', current.filename);
         addButton(sheet.content, '删除成片', 'danger-button', () => { sheet.close(); confirmAction('删除成片？', `“${current.filename}”将永久删除，无法撤销。`, '永久删除', async () => { await api(`/console/api/outputs/${current.id}`, { method: 'DELETE' }); await refreshOutputs(); notify('成片已删除。'); }); }).disabled = current.busy;
       });
@@ -2020,11 +2024,11 @@ function openTaskPage(kind) {
 function selectTaskTab(upload, focus = false) {
   for (const [name, selected] of [['export', !upload], ['upload', upload]]) {
     const button = $('task-tab-' + name); button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
-    $('task-' + name + '-panel').hidden = window.matchMedia?.('(min-width: 1024px)').matches ? false : !selected; if (selected && focus) button.focus();
+    $('task-' + name + '-panel').hidden = window.matchMedia?.(SIZE_CLASSES.regularWidth).matches ? false : !selected; if (selected && focus) button.focus();
   }
   const tabHost = $('task-tab-export')?.parentElement;
   if (tabHost?.dataset) tabHost.dataset.activeTab = upload ? 'upload' : 'export';
-  if (window.matchMedia?.('(min-width: 1024px)').matches) { taskFeeds.exports.resume(); taskFeeds.uploads.resume(); }
+  if (window.matchMedia?.(SIZE_CLASSES.regularWidth).matches) { taskFeeds.exports.resume(); taskFeeds.uploads.resume(); }
   else (upload ? taskFeeds.uploads : taskFeeds.exports).resume();
   revealSubmittedTask();
 }
@@ -2809,7 +2813,7 @@ function renderPasswordSettings(sheet) {
 }
 function openSettingsContainer(title, description = '', { key, trackChanges = true, initialDirty = false, focusHeading = true } = {}) {
   const host = $('settings-desktop-detail');
-  if (!window.matchMedia?.('(min-width: 1024px)').matches || !host) return openDialog(title, description, { trackChanges, initialDirty });
+  if (!window.matchMedia?.(SIZE_CLASSES.regularWidth).matches || !host) return openDialog(title, description, { trackChanges, initialDirty });
   if (settingsInline && !settingsInline.requestClose(() => settingsDetails[key]())) return null;
   const dialog = document.createElement('section'); dialog.className = 'settings-inline'; dialog.open = true;
   const row = key ? $(`settings-open-${key}`) : null;
