@@ -1358,3 +1358,69 @@ test('无录像日保留可点的回到直播，直播失败且没有帧时不�
     assert.notEqual(failed.live.display, 'none');
   }
 });
+
+test('320x568 replay export button stays reachable across 100%/150% Dynamic Type and reduced motion', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {
+  const res = createResources(); t.after(() => res.closeAll());
+  const server = await startFixture(res), b = await launch(res);
+  await b.send('Page.enable'); await b.send('Runtime.enable');
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true });
+
+  const checkExportReachable = async label => {
+    const result = await b.evaluate(`(() => {
+      const view = document.getElementById('view-replay');
+      const editor = view.querySelector('.replay-editor');
+      const btn = document.getElementById('export-range');
+      btn.scrollIntoView({ block: 'center' });
+      const vr = view.getBoundingClientRect();
+      const er = editor.getBoundingClientRect();
+      const br = btn.getBoundingClientRect();
+      const hit = document.elementFromPoint(br.x + br.width / 2, br.y + br.height / 2);
+      return {
+        hasReveal: view.classList.contains('editor-reveal'),
+        editorOverflowY: getComputedStyle(editor).overflowY,
+        editorClientH: editor.clientHeight,
+        editorScrollH: editor.scrollHeight,
+        viewScrollTop: view.scrollTop,
+        viewBottom: Math.round(vr.bottom * 100) / 100,
+        editorBottom: Math.round(er.bottom * 100) / 100,
+        btnTop: Math.round(br.top * 100) / 100,
+        btnBottom: Math.round(br.bottom * 100) / 100,
+        btnH: Math.round(br.height * 100) / 100,
+        hitSelf: btn.contains(hit),
+      };
+    })()`);
+    assert.equal(result.hasReveal, false, `${label}: .editor-reveal must not stay stuck ${JSON.stringify(result)}`);
+    assert.notEqual(result.editorOverflowY, 'clip', `${label}: .replay-editor must not remain clipped ${JSON.stringify(result)}`);
+    assert.ok(result.btnH >= 44, `${label}: export button height must stay >= 44px ${JSON.stringify(result)}`);
+    assert.ok(result.btnTop >= 0 && result.btnBottom <= result.viewBottom + 1, `${label}: export button must be visible inside #view-replay ${JSON.stringify(result)}`);
+    assert.equal(result.hitSelf, true, `${label}: export button center must be hit-testable ${JSON.stringify(result)}`);
+  };
+
+  for (const motion of ['no-preference', 'reduce']) {
+    for (const rootPx of ['16px', '24px']) {
+      await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+      await b.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?fixture=normal#replay` });
+      for (let i = 0; i < 80 && !await b.evaluate(`document.getElementById('view-replay')?.dataset.editor === 'ready'`); i++) await sleep(50);
+      await b.evaluate(`document.documentElement.style.fontSize = '${rootPx}'`);
+      await sleep(750);
+      await checkExportReachable(`initial ${motion} ${rootPx}`);
+
+      // Switch to Settings and back to Replay, confirming the button remains reachable.
+      await b.evaluate(`document.querySelector('.mobile-nav button[data-view="settings"]').click()`);
+      await sleep(150);
+      await b.evaluate(`document.querySelector('.mobile-nav button[data-view="replay"]').click()`);
+      await sleep(450);
+      await checkExportReachable(`after-switch ${motion} ${rootPx}`);
+    }
+  }
+
+  // Toggle reduced motion while the reveal animation is in flight.
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await b.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?fixture=normal#replay` });
+  for (let i = 0; i < 80 && !await b.evaluate(`document.getElementById('view-replay')?.dataset.editor === 'ready'`); i++) await sleep(50);
+  await b.evaluate(`document.documentElement.style.fontSize = '24px'`);
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await sleep(120);
+  await checkExportReachable('mid-flight-reduced-motion 24px');
+});
+

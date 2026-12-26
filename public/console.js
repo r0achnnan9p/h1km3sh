@@ -296,6 +296,7 @@ function navigate(view, updateHistory = true) {
     if (changedView) { window.scrollTo(0, 0); const scrollRoot = document.querySelector('.workspace-main'); if (scrollRoot) scrollRoot.scrollTop = 0; }
     if (typeof slidingNavigation !== 'undefined') slidingNavigation?.sync();
     if (typeof desktopSlidingNavigation !== 'undefined') desktopSlidingNavigation?.sync();
+    if (view !== 'replay' && typeof clearEditorReveal === 'function') clearEditorReveal();
     if (typeof syncReplayControls === 'function') syncReplayControls();
     if (view === 'library') { outputFeed?.resume(); }
     if (view === 'library') refreshOutputs().catch(error => notify(error.message, true));
@@ -323,11 +324,26 @@ document.querySelectorAll('[data-view]').forEach(button => button.addEventListen
 const slidingNavigation = createSlidingNavigation({ nav: document.querySelector('.mobile-nav'), activate: view => navigate(view) });
 const desktopSlidingNavigation = createSlidingNavigation({ nav: document.querySelector('.side-nav'), activate: view => navigate(view), drag: false });
 setupScrollEdgeEffects();
+let editorRevealTimer = null;
+function clearEditorReveal() {
+  if (editorRevealTimer !== null && typeof clearTimeout === 'function') {
+    clearTimeout(editorRevealTimer);
+    editorRevealTimer = null;
+  }
+  $('view-replay')?.classList?.remove?.('editor-reveal');
+}
 function setupReplayControls() {
   const view = $('view-replay'), panel = $('replay-control-panel'), topbar = view.querySelector('.replay-topbar');
-  panel?.addEventListener?.('animationend', event => {
-    if (event.animationName === 'motion-sheet-enter') view.classList?.remove?.('editor-reveal');
-  });
+  const stopReveal = event => {
+    if (event && event.animationName !== 'motion-sheet-enter') return;
+    if (typeof clearEditorReveal === 'function') clearEditorReveal();
+    else view.classList?.remove?.('editor-reveal');
+  };
+  panel?.addEventListener?.('animationend', stopReveal);
+  panel?.addEventListener?.('animationcancel', stopReveal);
+  const reducedMotion = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : null;
+  reducedMotion?.addEventListener?.('change', event => { if (event.matches) stopReveal(); });
+  document.addEventListener?.('visibilitychange', () => { if (document.hidden) stopReveal(); });
   const applyVisibility = visible => {
     view.dataset.chromeIdle = String(!visible);
     for (const node of [panel, topbar]) {
@@ -611,11 +627,24 @@ function syncReplayWorkbench() {
   });
   if (view.dataset.editor !== next) {
     view.dataset.editor = next;
-    if (next === 'ready' && view.classList?.remove && view.classList?.contains?.('active') !== false) {
-      view.classList.remove('editor-reveal');
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    const shouldReveal = next === 'ready'
+      && view.classList?.remove
+      && view.classList?.contains?.('active') !== false
+      && !reduceMotion
+      && !document.hidden;
+    clearEditorReveal();
+    if (shouldReveal) {
       void view.offsetWidth;
       view.classList.add('editor-reveal');
-    } else view.classList?.remove?.('editor-reveal');
+      const panel = $('replay-control-panel');
+      const anims = panel?.getAnimations?.();
+      if (Array.isArray(anims) && !anims.some(anim => anim.animationName === 'motion-sheet-enter' && anim.playState !== 'finished' && anim.playState !== 'idle')) {
+        clearEditorReveal();
+      } else if (typeof setTimeout === 'function') {
+        editorRevealTimer = setTimeout(clearEditorReveal, 400);
+      }
+    }
   }
   const button = $('replay-empty-action');
   if (!button?.dataset) return;
