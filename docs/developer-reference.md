@@ -8,30 +8,37 @@
 
 项目是 **Express 后端 + 模块化 `lib/` + 原生单页前端**：
 
-- `server.js`：HTTP API、SSE、任务状态、导出编排、Web 静态托管、MCP HTTP 挂载、scheduler 启动。
-- `lib/`：设备存储、RTSP、ISAPI、下载/裁剪/拼接、MCP、scheduler、后台服务等核心模块。
-- `public/`：无构建步骤的 ES Module 控制台前端；`console.js` 负责状态和交互，`precision-timeline.js` 负责时间轴手势，`ui-primitives.js` 提供共享控件与图标。
-- `data/`：运行时配置与状态。设备为 `devices.json`，UI 会话为 session store，计划为 `schedules.json`；后台服务还会使用 `data/service/`。
-- `downloads/`：成品 MP4 与 `.hikraw` 等缓存/中间文件。
+- `server.js`：Console_API 处理器（`coreApp`，代码中仍名为 `app`）、SSE、任务状态、导出编排、scheduler 启动，以及两个监听入口的装配。
+- `lib/console-gateway.js`：30002 受保护网关。负责安全头、PWA 静态资源、路由放行、同源校验、登录会话与 CSRF，再在进程内转发给 `coreApp`。
+- `lib/console-routes.js`：Console_API 路由清单，网关放行规则和契约测试都从这里派生。
+- `docs/api/console-api.openapi.json`：Console_API 的 OpenAPI 3.1 契约，PWA 和以后的客户端以它为准。
+- `lib/`：设备存储、RTSP、ISAPI、下载/裁剪/拼接、预览、scheduler、上传队列、后台服务等核心模块。
+- `public/`：无构建步骤的 ES Module 控制台前端；`console.js` 负责状态和交互，`precision-timeline.js` 负责时间轴手势，`ui-primitives.js` 提供共享控件与图标。PWA 只调用契约中列出的 `/console/api/*`。
+- `data/`：运行时配置与状态。设备为 `devices.json`，计划为 `schedules.json`，网关密钥为 `gateway-secret`（未通过环境变量提供时自动生成）；后台服务还会使用 `data/service/`。
+- `downloads/`：成品 MP4 与 `.hikraw` 等缓存/中间文件，不再静态托管。
 - `scripts/`：便携包、SEA、后台服务 CLI 与 node 二进制下载。
 - `test/`：`node --test` 测试。
 
-首次运行 `node server.js` 后，`30001`（被占用时自动顺延）只提供 API 和静态模块，根路径 `/` 返回 404。网页控制台需要配置并访问独立的 `30002` 受保护网关。
+`node server.js` 启动后有两个监听入口：
+
+- `30001`（`localApp`，被占用时自动顺延）：默认绑定 `127.0.0.1`，只响应 `GET /api/runtime-health`（字段 `pid`、`release`、`preparationOnly`、`recoveryReady`），其余请求一律 404。`HIKCLIP_BIND` 可显式改绑。
+- `30002`（Console_Gateway）：配置合法的 `HIKCLIP_PUBLIC_PORT` 与 HTTPS `HIKCLIP_PUBLIC_BASE_URL` 后启用，同源托管 PWA 并提供全部 Console_API；未配置时横幅提示“控制台未启用”。网关不转发 `/api/runtime-health`。
+
+旧的根路径 `/api/*`、`/downloads` 静态托管、MJPEG 预览和 MCP（stdio/HTTP、OAuth、签名下载、`/artifacts`、`/media-jobs`）已全部删除。`node server.js mcp` 只在 stderr 输出“MCP 已移除”并以退出码 2 结束，不启动监听。
+
+## Console_API 与网关
+
+`/console/api/*` 是唯一对外 API。新增、删除或修改路由时，同时更新 `lib/console-routes.js` 的清单条目（方法、路径模板、参数正则、`session`、`csrf`、`kind`、`range`）和 OpenAPI 契约；`test/console-api-contract.test.js` 双向比对已注册路由、清单与契约，`test/pwa-contract-usage.test.js` 检查 `public/` 引用的路径都在清单中。
+
+网关的中间件顺序是：安全头 → PWA 静态白名单（`PWA_ASSETS`）→ `matchRoute`（未匹配返回 404 空体）→ 非 GET/HEAD 同源校验 → 会话 → CSRF → 网关自带路由或转发 `coreApp`。JSON 错误统一为 `{ success: false, error, code }`，错误码表见 `lib/api-errors.js` 与契约中的 `x-hikclip-error-codes`。
+
+会话 Cookie、CSRF Token、上传账号会话 ID 和环境登录密码的 PBKDF2 盐都由 Gateway_Secret 派生（`lib/gateway-security.js`）。读取顺序为 `HIKCLIP_GATEWAY_SECRET_FILE` → `HIKCLIP_GATEWAY_SECRET` → `<dataDir>/gateway-secret` 自动生成（0600，原子写入，后续复用）。少于 32 字符或含空白字符时拒绝启动网关。旧版 `HIKCLIP_MCP_TOKEN(_FILE)` 已不再使用，检测到时只在 stderr 提示一次；从 MCP Token 签名的旧版本升级后需要重新登录。部署细节见 [摄像头别名、MediaMTX 与公网控制台](camera-mediamtx.md#受保护网关与可选-tunnel)。
 
 ## 设备、会话与凭据
 
 设备凭据已经从浏览器 `localStorage` 迁移到服务端 JSON。`lib/device-store.js` 是唯一读写入口，写文件采用临时文件 + rename 的原子替换。
 
-当前设备 API 包括：
-
-- `GET /api/devices`：设备列表 + `activeDeviceId`。
-- `GET /api/devices/active`：当前完整设备信息。
-- `POST /api/devices`、`PUT /api/devices/:id`、`DELETE /api/devices/:id`。
-- `PUT /api/devices/:id/activate`：切换当前设备。
-
-这是“记住凭据”，**不是**鉴权层。现有操作接口仍直接接收 `ip/user/pass`，前端会从当前设备信息取出后传给后端。彻底改成前端只传设备 `id` 属于独立安全重构。
-
-UI 的日期、通道、出入点和导出方式等状态由 session store 持久化，使不同浏览器访问同一个服务实例时共享最近选择。
+控制台通过 Console_API 管理录像机：`GET /console/api/config` 返回 DVR 列表时只给 `hasPassword`，不返回密码；`POST /console/api/dvrs`、`PATCH/DELETE /console/api/dvrs/{id}` 写入设备，留空密码表示保留原值。预览、录像搜索和导出等操作接口只接收设备 `id`，凭据由服务端从 `device-store.js` 解析，不经过浏览器。
 
 ## 导出路径
 
@@ -61,7 +68,7 @@ DVR 成品发布使用异步文件复制，避免数 GB 文件阻塞 HTTP/SSE �
 
 ### `auto` 选择
 
-`lib/export-method.js` 根据时长选择：短于 1 小时用 `rtspclip`，达到或超过 1 小时用 `mp4download`。这是 MCP 与 scheduler 等自动调用方的策略；HTTP `/api/export` 的缺省仍保持 `rtspclip`，避免改变既有 Web 行为。
+`lib/export-method.js` 根据时长选择：短于 1 小时用 `rtspclip`，达到或超过 1 小时用 `mp4download`。scheduler 等自动调用方使用这一策略；直接调用 `startExportTask()` 且未给 `method` 时缺省为 `rtspclip`。
 
 ## 单飞守卫与任务状态
 
@@ -69,13 +76,13 @@ DVR 成品发布使用异步文件复制，避免数 GB 文件阻塞 HTTP/SSE �
 
 NVR 回放会话池有限且回收慢；导出通过同一条进程内 FIFO 队列串行执行。已有任务运行时，新请求返回自己的 `taskId`、`status: queued` 和从 1 开始的 `queuePosition`，不再因忙碌返回 409。重复提交仍在运行或排队的同一请求会复用任务编号。排队任务没有执行进度；只有当前任务的执行与清理 Promise 全部结束后，下一项才启动。取消排队项仅移除该项；取消执行项会先等待拉流、进程与临时素材清理结束。
 
-新任务的请求、原来源、队列顺序与发布检查点会原子持久化，凭据不写入恢复记录。服务重启后在独占进程锁保护下自动继续排队/执行中的任务；已完成、失败和取消任务不重放。旧记录缺少恢复请求或原设备不可用时明确提示错误，不自动改用当前设备。上传恢复另由主机 worker 负责：只有能证明尚未提交或已核实结果的任务才安全继续，结果不明保持待确认。详见 [恢复说明](camera-mcp.md#重启后的任务恢复)。
+新任务的请求、原来源、队列顺序与发布检查点会原子持久化，凭据不写入恢复记录。服务重启后在独占进程锁保护下自动继续排队/执行中的任务；已完成、失败和取消任务不重放。旧记录缺少恢复请求或原设备不可用时明确提示错误，不自动改用当前设备。上传恢复另由主机 worker 负责：只有能证明尚未提交或已核实结果的任务才安全继续，结果不明保持待确认。详见 [恢复说明](camera-mediamtx.md#重启后的任务恢复)。
 
 公网控制台按来源选择通道：MediaMTX 使用 D1/D2 等别名，缺口预检返回确切区间；用户可明确 acceptGaps 跳过缺口，或另行选择 DVR，不自动回退。完全没有可用素材仍拒绝导出。海康 DVR 使用录像机 ID 与实际 101/201 通道，不依赖 MediaMTX 别名，也不会被本地档案误选源。
 
 终态任务会在 `activeTasks` 中短暂保留，供刷新后的页面读取结果，所以判定是否有任务运行不能用“Map 非空”，必须使用 `task-registry.js` 的实际状态判断。
 
-进行中的导出可能已经在 `downloads/` 里创建最终 `.mp4` 路径；`/api/outputs` 会标记 `inProgress`，删除和重命名接口会对这些文件返回 409，避免破坏正在写入的 inode。
+进行中的导出可能已经在 `downloads/` 里创建最终 `.mp4` 路径；`GET /console/api/outputs` 会标记 `inProgress`，删除和重命名接口会对这些文件返回 409，避免破坏正在写入的 inode。
 
 ## 预览与 RTSP 真机结论
 
@@ -98,13 +105,16 @@ NVR 回放会话池有限且回收慢；导出通过同一条进程内 FIFO 队�
 
 ## 预览 ffmpeg 行为
 
-`/api/preview-stream` 使用 `rtsp-client.js` 拉普通 1X 回放，再交给 ffmpeg 转 MJPEG 并以 `multipart/x-mixed-replace` 给 `<img>`。
+旧的 MJPEG 预览（`/api/preview*`）已删除。DVR 直连预览经 Console_API 提供，默认只做封装转换，不调用视频编码器：
 
-几个参数是实测留下的：
+- `GET /console/api/dvrs/{id}/stream`、`/live` 的 `fmp4` 格式：`lib/dvr-preview-stream.js` 以 `-c:v copy` 输出 fMP4，源编码为 HEVC 时追加 `-tag:v hvc1`。
+- HLS（`lib/dvr-hls-preview.js`，经 `/console/api/dvr-preview/{sessionId}/{filename}` 提供）：转码关闭时 `-c:v copy` 输出 fMP4 分片（`init.mp4` + `segment-%06d.m4s`），分片边界跟随录像机 GOP；历史回放保留 `-re`，让 ffmpeg 按源帧率消费，抑制 NVR 突发数据导致的忽快忽慢。
+- SDK 录像机（`lib/dvr-sdk.js`）预览封装同样默认 `-c:v copy`。
+- 通道的源编码从缓存的通道信息归一化为 `h264 | hevc | unknown` 传给参数生成函数，不额外打开 RTSP 会话；浏览器无法解码时 PWA 停止预览并提示改用 MediaMTX 回放或导出成片。
 
-- `-re`：让 ffmpeg 按源帧率消费，抑制 NVR 突发数据导致的前端忽快忽慢。
-- `rtsp-client.js` 会为 ffmpeg 背压暂停 socket，因此 idle timeout 要允许较长暂停，不能把正常背压误判为断流。
-- 预览缩放上限和 JPEG 质量是局域网画质/带宽折中；如果做公网访问，应重新评估，而不是沿用局域网参数。
+兼容转码（Transcode_Fallback）只在部署者设置 `HIKCLIP_PREVIEW_TRANSCODE=1` 时开启（`lib/preview-config.js`），此时才允许 `format=compat` 与 TS + `libx264` 的 HLS；关闭时请求 `compat` 返回 `400 BAD_REQUEST`。转码会显著占用 CPU，并与导出争抢服务器资源；开启后仍遵守全局单路预览。`GET /console/api/bootstrap` 的 `preview.transcode` 告知前端当前开关。
+
+`rtsp-client.js` 会为 ffmpeg 背压暂停 socket，因此 idle timeout 要允许较长暂停，不能把正常背压误判为断流。
 
 ## ISAPI / RTSP 输入安全
 
@@ -120,31 +130,14 @@ ISAPI 请求通过系统 `curl` + HTTP Digest Auth，使用 `execFile` 和参数
 
 源码进程的 `TZ` 必须与NVR系统时区一致，否则时间校验、录制分片与scheduler时间都会偏移；按自己的录像机配置时区。
 
-## MCP
-
-有两种传输，但工具面共用同一 dispatcher：
-
-- stdio：`node server.js mcp`。
-- HTTP：常驻服务挂载 `POST /mcp`。
-
-MCP 的原则是“**常驻 HTTP 服务的客户端**”，不是第二套业务后端。实际动作通过 `hikclip-client.js` 调用 `/api/*`，从而复用同一份 `activeTasks`、单飞守卫和服务状态。
-
-stdio 的 stdout 被 JSON-RPC 独占；MCP 模式下启动日志需要静音或重定向 stderr。
-
-HTTP MCP 为无状态 Streamable HTTP 适配器，带 Origin 检查以降低浏览器来源和 DNS rebinding 风险。它不会因此给整个 Web 服务增加鉴权；可信局域网的总体部署假设不变。
-
-MCP 返回中不应包含设备密码。远程调用方需要下载地址时，HTTP 传输会结合当前请求的对外地址生成 URL，避免返回错误的 `127.0.0.1` 链接。
-
-更多工具定义和接入说明见 [`mcp.md`](mcp.md)。
-
 ## Scheduler 与保留策略
 
-scheduler 跑在**常驻服务进程**，不依赖 MCP 客户端在线。它定期重读 `data/schedules.json`，所以 Web UI 修改计划后不用重启。
+scheduler 跑在**常驻服务进程**内。它每分钟重读 `data/schedules.json`，所以经接口修改计划后不用重启。
 
-当前 Web API：
+当前 Console_API（`lib/console-schedules.js`，需要登录会话；PUT 另需同源与 CSRF）：
 
-- `GET /api/schedules`：读取计划与 `lastRun`。
-- `PUT /api/schedules/:id`：更新 enabled、时段、`runAt`、channel、method、retentionDays 等，并做格式/跨字段校验。
+- `GET /console/api/schedules`：读取计划与 `lastRun`。
+- `PUT /console/api/schedules/{id}`：更新 enabled、时段、`runAt`、channel、method、retentionDays 等，并做格式/跨字段校验，经 `schedule-store` 持久化。PWA 目前没有计划编辑界面。
 
 触发时 scheduler 调用 `startExportTask()`；启动后记录 `lastRun.status = started`，导出终态由 `server.js` 的 progress hook 按 `taskId` 回写为 `completed` 或 `failed`。服务启动时还会把上次进程遗留的 `started` 恢复为失败，避免 UI 永久显示“进行中”。
 
@@ -152,7 +145,7 @@ scheduler 跑在**常驻服务进程**，不依赖 MCP 客户端在线。它定�
 
 ## 后台服务
 
-`<入口> service <命令>` 与普通 HTTP、`mcp` 是并列 CLI 入口。源码可以用 `scripts/service.js`，便携包/SEA 仍通过同一套 service manager。
+`<入口> service <命令>` 与普通 HTTP 启动是并列 CLI 入口（`mcp` 子命令已移除，只输出提示并以退出码 2 结束）。源码可以用 `scripts/service.js`，便携包/SEA 仍通过同一套 service manager。
 
 核心模块：
 
@@ -177,26 +170,28 @@ scheduler 跑在**常驻服务进程**，不依赖 MCP 客户端在线。它定�
 
 - `express`：Web 服务。
 - `xml2js`：ISAPI XML。
-- `cors`：局域网前端访问。
 - `ffmpeg-static` / `ffprobe-static`：可选兜底。
+
+Console_API 不提供跨域访问，已不再依赖 `cors`。
 
 开发/构建包括 `esbuild`、`fast-check`；项目使用 ESM。
 
 ## 部署安全假设
 
-当前服务监听 `0.0.0.0` 且无统一鉴权。`/api/devices` 能返回完整设备凭据，前端会再把这些凭据传到操作接口；`/downloads` 则只静态托管 `.mp4`，不托管 `.hikraw`。
-
-因此它适合可信局域网或由外层网络控制保护的环境。要放到公网/不可信网络时，需要独立设计认证、授权、凭据只留服务端和下载访问控制，不能把现状描述成公网安全。
+- `30001` 默认只绑定 `127.0.0.1`，且只响应 `/api/runtime-health`；即使部署者用 `HIKCLIP_BIND=0.0.0.0` 改绑，也不暴露设备、导出或成片接口。不要转发或映射 30001。
+- 所有业务接口只经 30002 网关提供：需要登录会话（`/console/api/auth`、首次设置与登录本身除外），非 GET/HEAD 请求一律同源校验，配置类写入另需 CSRF Token。具体要求以路由清单和契约为准。
+- 设备密码只留在服务端 `devices.json`，Console_API 不返回密码，操作接口只接收设备 `id`。
+- 成片只能经登录后的 `/console/api/outputs/{id}/stream` 读取，`.hikraw`、`.done`、裸流等中间文件不对外暴露。
+- 网关是单用户控制台密码模型，没有多用户和权限分级；Origin 与 CSRF 防护不能隔离同一 origin 下其他应用的脚本。公网访问时由操作人负责 HTTPS 反代或 Tunnel，并只连接 30002。
 
 ## Known Tech Debt
 
 以下问题当前存在，但**不自动进入普通任务范围**：
 
-1. **设备凭据仍经客户端往返。** `/api/devices` 返回密码，前端再传 `ip/user/pass`；彻底修复需要服务端以 device id 解析凭据，是独立安全重构。
-2. **旧设备 JSON 可能残留已废弃字段。** 早期 `port/httpPort` 已不再参与运行；老数据中残留字段会被忽略。除非做 schema 清理，不需要普通任务顺手迁移。
-3. **本源码分发没有自动发布流水线。** 如将来需要二进制分发，应另行审阅目标平台、依赖许可、产物与权限，不能将历史构建入口视为已验证发版。
-4. **Windows 后台服务缺少充分真机覆盖。** Windows 计划任务/VBS 路径有测试，但平台级 install/start/stop/uninstall 仍应在真实 Windows 环境验收后再宣称完全闭环。
-5. **中断产生的裸流文件不是立即清理。** retention 会最终处理 `.h264`/`.hevc`/`.aac` 等残留，但崩溃后到保留期清理前仍可能占用较大磁盘；如果磁盘压力成为现实问题，可单独增加安全的启动清理策略。
+1. **旧设备 JSON 可能残留已废弃字段。** 早期 `port/httpPort` 已不再参与运行；老数据中残留字段会被忽略。除非做 schema 清理，不需要普通任务顺手迁移。
+2. **本源码分发没有自动发布流水线。** 如将来需要二进制分发，应另行审阅目标平台、依赖许可、产物与权限，不能将历史构建入口视为已验证发版。
+3. **Windows 后台服务缺少充分真机覆盖。** Windows 计划任务/VBS 路径有测试，但平台级 install/start/stop/uninstall 仍应在真实 Windows 环境验收后再宣称完全闭环。
+4. **中断产生的裸流文件不是立即清理。** retention 会最终处理 `.h264`/`.hevc`/`.aac` 等残留，但崩溃后到保留期清理前仍可能占用较大磁盘；如果磁盘压力成为现实问题，可单独增加安全的启动清理策略。
 
-已不再属于技术债的旧描述不要重新写回：当前 Web 已有 `/api/schedules` GET/PUT，scheduler 的 `lastRun` 也会在终态回写并在启动时恢复中断状态。
+已不再属于技术债的旧描述不要重新写回：设备凭据已不经浏览器往返（Legacy_API 已下线，Console_API 只用设备 `id`）；定时计划已有 `/console/api/schedules` GET/PUT，scheduler 的 `lastRun` 也会在终态回写并在启动时恢复中断状态。
 

@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { createPublicGateway } from '../lib/mcp-security.js';
-import { createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 import { createStatusPasswordStore, createStatusSetupCode, verifyStatusPassword } from '../lib/status-password-store.js';
 
 test('公网短密码用一次性初始化码首次设置，改密后旧密码失效', async () => {
@@ -50,7 +50,7 @@ test('动态密码轮换立即使现有公网会话失效，未登录只能访�
   app.get('/console/api/bootstrap', (_req, res) => res.json({ success: true, privateData: true }));
   app.get('/api/devices', (_req, res) => res.json({ password: 'must-not-leak' }));
   app.post('/console/api/password', async (req, res) => { await store.change(req.body.oldPassword, req.body.password); res.json({ success: true }); });
-  const server = createPublicGateway(app, { token: 'mcp-token-abcdefghijklmnopqrstuvwxyz-123456', baseUrl: 'https://hik.example.com', statusPasswordStore: store,
+  const server = createConsoleGateway(app, { secret: 'gateway-secret-abcdefghijklmnopqrstuvwxyz-123456', baseUrl: 'https://hik.example.com', statusPasswordStore: store,
     getStatus: () => ({ tasks: [] }) }).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`, origin = 'https://hik.example.com';
@@ -128,7 +128,7 @@ test('环境密码登录保留限流、MCP隔离，同密码重启保留登录�
   const app = express();
   app.get('/mcp', (_req, res) => res.json({ ok: true }));
   app.get('/console/api/bootstrap', (_req, res) => res.json({ ok: true }));
-  const server = createPublicGateway(app, { token: 'independent-mcp-token-1234567890123456', baseUrl: 'https://hik.example.com',
+  const server = createConsoleGateway(app, { secret: sessionSecret, baseUrl: 'https://hik.example.com',
     statusPasswordStore: { getPasswordHash: () => store.getPasswordHash() } }).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
@@ -137,8 +137,9 @@ test('环境密码登录保留限流、MCP隔离，同密码重启保留登录�
     const signedIn = await login('test1234'); assert.equal(signedIn.status, 200);
     const cookie = signedIn.headers.get('set-cookie').split(';', 1)[0];
     assert.equal((await fetch(base + '/console/api/bootstrap', { headers: { Cookie: cookie } })).status, 200);
-    assert.equal((await fetch(base + '/mcp', { headers: { Authorization: 'Bearer test1234' } })).status, 401);
-    assert.equal((await fetch(base + '/mcp', { headers: { Authorization: 'Bearer independent-mcp-token-1234567890123456' } })).status, 200);
+    // The console gateway never forwards /mcp, whatever credential is presented.
+    assert.equal((await fetch(base + '/mcp', { headers: { Authorization: 'Bearer test1234' } })).status, 404);
+    assert.equal((await fetch(base + '/mcp', { headers: { Authorization: 'Bearer independent-mcp-token-1234567890123456', Cookie: cookie } })).status, 404);
     store = createStatusPasswordStore({ filePath, loginPassword: 'test1234', sessionSecret });
     assert.equal((await fetch(base + '/console/api/bootstrap', { headers: { Cookie: cookie } })).status, 200);
     store = createStatusPasswordStore({ filePath, loginPassword: 'changed123', sessionSecret });

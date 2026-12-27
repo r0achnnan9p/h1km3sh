@@ -8,7 +8,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createConsoleFixture } from '../scripts/console-fixture.js';
-import { mediaJobPage } from '../lib/media-job-page.js';
 import express from 'express';
 
 const candidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
@@ -923,63 +922,6 @@ test('status-fade clearance moves four headings but never moves the shell or bot
   t.diagnostic(JSON.stringify({engine:'Chromium; system blur still needs real iOS acceptance',evidence}));
 });
 
-
-test('signed results pause in the background and retain the focused file when its signature rotates', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {
-  const resources = createResources();
-  t.after(() => resources.closeAll());
-  const app = express();
-  let requests = 0;
-  app.get('/result', (req, res) => {
-    if (req.query.format !== 'json') return res.type('html').send(mediaJobPage());
-    assert.equal(req.query.signature, 'test');
-    requests++;
-    if (requests === 1) return res.sendStatus(503);
-    res.json({
-      status: requests === 3 ? 'completed' : 'converting',
-      files: [{ filename: '镜头.mp4', artifactUrl: '/artifact.mp4?signature=' + requests }],
-    });
-  });
-  const server = await new Promise((resolve, reject) => {
-    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
-    instance.once('error', reject);
-  });
-  resources.add('result server', () => new Promise(resolve => {
-    server.close(resolve);
-    server.closeAllConnections();
-  }));
-  const browser = await launch(resources);
-  await browser.send('Page.enable');
-  await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    window.testHidden = false;
-    Object.defineProperty(document, 'hidden', { get: () => window.testHidden });
-    window.setHidden = hidden => {
-      window.testHidden = hidden;
-      document.dispatchEvent(new Event('visibilitychange'));
-    };
-  ` });
-  await browser.send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/result?signature=test' });
-  async function waitForState(expected) {
-    for (let i = 0; i < 100; i++) {
-      if (await browser.evaluate("document.querySelector('#state')?.textContent") === expected) return;
-      await sleep(100);
-    }
-    assert.fail('result page did not reach ' + expected);
-  }
-
-  await waitForState('暂时无法更新');
-  await browser.evaluate('setHidden(true)');
-  await sleep(5100);
-  assert.equal(requests, 1, 'retry timer must stop while hidden');
-  await browser.evaluate('setHidden(false)');
-  await waitForState('正在封装');
-  await browser.evaluate("window.fileLink = document.querySelector('.file-link'); fileLink.focus()");
-  await waitForState('已完成');
-  assert.equal(await browser.evaluate("document.activeElement === fileLink && fileLink.href.endsWith('signature=3')"), true);
-  assert.equal(await browser.evaluate("document.querySelector('#track').value"), 100);
-  await browser.evaluate('setHidden(true);setHidden(false)');
-  await sleep(100);
-  assert.equal(requests, 3, 'terminal results must not restart polling');
-});
 
 test('iPhone 14 Pro Max replay keeps the export cue, safe landscape chrome and a reachable date sheet', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {
   const b = await setup(t);

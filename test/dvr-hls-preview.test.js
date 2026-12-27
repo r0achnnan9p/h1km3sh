@@ -8,9 +8,11 @@ import { PassThrough } from 'node:stream';
 import { spawn, execFileSync } from 'node:child_process';
 import express from 'express';
 import vm from 'node:vm';
-import { createDvrHlsPreview, dvrHlsArgs, historicalHlsPlaylist, liveHlsPlaylist, DVR_HLS_MAX_SECONDS, DVR_LIVE_HLS_MAX_SECONDS } from '../lib/dvr-hls-preview.js';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createDvrHlsPreview, dvrHlsArgs, dvrHlsSessionByteLimit, historicalHlsPlaylist, liveHlsPlaylist, DVR_HLS_MAX_SECONDS, DVR_HLS_MAX_SEGMENT_BYTES, DVR_LIVE_HLS_MAX_SECONDS } from '../lib/dvr-hls-preview.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 import { ffmpegPath, ffprobePath } from '../lib/ffmpeg-paths.js';
+import { readPreviewConfig, previewCodecForTracks } from '../lib/preview-config.js';
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -22,10 +24,12 @@ function fixture(t, options = {}) {
     const child = new EventEmitter(); child.stderr = new PassThrough(); child.signals = []; child.directory = path.dirname(args.at(-1));
     child.close = code => { if (!child.closed) { child.closed = true; child.emit('close', code); } };
     child.kill = signal => { child.signals.push(signal); if (!child.holdClose) setImmediate(() => child.close(null)); };
+    child.fmp4 = args[args.indexOf('-hls_segment_type') + 1] === 'fmp4';
     child.publish = (number = 0) => {
-      const name = `segment-${String(number).padStart(6, '0')}.ts`;
+      const name = `segment-${String(number).padStart(6, '0')}.${child.fmp4 ? 'm4s' : 'ts'}`;
+      if (child.fmp4) fs.writeFileSync(path.join(child.directory, 'init.mp4'), Buffer.from([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]));
       fs.writeFileSync(path.join(child.directory, name), Buffer.from([0x47, 1, 2, 3]));
-      fs.writeFileSync(path.join(child.directory, 'index.m3u8'), `#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-TARGETDURATION:2\n#EXTINF:2.000,\n${name}\n`);
+      fs.writeFileSync(path.join(child.directory, 'index.m3u8'), `#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-TARGETDURATION:2\n${child.fmp4 ? '#EXT-X-MAP:URI="init.mp4"\n' : ''}#EXTINF:2.000,\n${name}\n`);
     };
     children.push(child); return child;
   };
@@ -34,8 +38,36 @@ function fixture(t, options = {}) {
   return { root, directory, manager, children };
 }
 
-test('HLS encoder has 2s independently decodable 720p H264 segments and finite resource settings', () => {
+const VIDEO_ENCODERS = /^(?:libx264|libx265|libvpx.*|libaom-av1|h264_.+|hevc_.+)$/;
+test('default HLS is passthrough: copy into fMP4 segments with 1x historical pacing and no encoder settings', () => {
   const args = dvrHlsArgs('rtsp://fixture', 120, '/private/session');
+  assert.equal(args[args.indexOf('-c:v') + 1], 'copy'); assert.ok(!args.some(arg => VIDEO_ENCODERS.test(arg)));
+  for (const option of ['-vf', '-r', '-g', '-force_key_frames', '-maxrate', '-bufsize', '-level:v', '-tag:v']) assert.ok(!args.includes(option), option);
+  assert.ok(!args.some(arg => /mpegts_copyts/.test(arg)));
+  for (const [option, value] of [['-hls_time', '2'], ['-hls_list_size', '0'], ['-hls_playlist_type', 'event'], ['-hls_segment_type', 'fmp4'], ['-hls_fmp4_init_filename', 'init.mp4'], ['-t', '120']]) assert.equal(args[args.indexOf(option) + 1], value);
+  assert.match(args[args.indexOf('-hls_segment_filename') + 1], /^[^\\]*\/segment-%06d\.m4s$/);
+  assert.match(args.at(-1), /^[^\\]*\/index\.m3u8$/);
+  assert.equal(args[args.indexOf('-hls_flags') + 1], 'independent_segments+temp_file');
+  assert.ok(args.indexOf('-re') >= 0 && args.indexOf('-re') < args.indexOf('-i')); assert.ok(args.includes('-an'));
+  const hevc = dvrHlsArgs('rtsp://fixture', 120, '/private/session', { codec: 'hevc' });
+  assert.equal(hevc[hevc.indexOf('-tag:v') + 1], 'hvc1'); assert.ok(hevc.indexOf('-tag:v') > hevc.indexOf('-c:v'));
+  const live = dvrHlsArgs('rtsp://fixture', 600, '/private/session', { live: true, codec: 'h264' });
+  assert.ok(!live.includes('-re')); assert.ok(!live.includes('-tag:v')); assert.equal(live[live.indexOf('-c:v') + 1], 'copy');
+  assert.equal(dvrHlsSessionByteLimit(10), 64 * 1024 * 1024); assert.equal(dvrHlsSessionByteLimit(119.2), 240 * 1024 * 1024);
+  assert.equal(DVR_HLS_MAX_SEGMENT_BYTES, 16 * 1024 * 1024);
+});
+
+test('playlists accept only this session init map', () => {
+  const source = '#EXTM3U\n#EXT-X-PLAYLIST-TYPE:EVENT\n#EXT-X-MEDIA-SEQUENCE:0\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2,\nsegment-000000.m4s\n';
+  assert.match(historicalHlsPlaylist(source).toString(), /#EXT-X-MAP:URI="init.mp4"/);
+  assert.throws(() => historicalHlsPlaylist(source.replace('init.mp4', '../devices.json')));
+  const live = '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:3\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2,\nsegment-000003.m4s\n';
+  assert.equal(liveHlsPlaylist(live).toString(), live);
+  assert.throws(() => liveHlsPlaylist(live.replace('URI="init.mp4"', 'URI="https://x/init.mp4"')));
+});
+
+test('transcode HLS keeps 2s independently decodable 720p H264 segments and finite resource settings', () => {
+  const args = dvrHlsArgs('rtsp://fixture', 120, '/private/session', { transcode: true });
   for (const [option, value] of [['-hls_time', '2'], ['-hls_list_size', '0'], ['-hls_playlist_type', 'event'], ['-r', '25'], ['-g', '50'], ['-level:v', '3.1'], ['-c:v', 'libx264'], ['-t', '120']]) assert.equal(args[args.indexOf(option) + 1], value);
   assert.equal(args[args.indexOf('-hls_flags') + 1], 'independent_segments+temp_file');
   assert.ok(!args.includes('-hls_delete_threshold')); assert.equal(DVR_HLS_MAX_SECONDS, 120);
@@ -43,7 +75,8 @@ test('HLS encoder has 2s independently decodable 720p H264 segments and finite r
   assert.ok(args.indexOf('-re') >= 0 && args.indexOf('-re') < args.indexOf('-i'));
   assert.match(args[args.indexOf('-vf') + 1], /1280.*720/); assert.equal(args[args.indexOf('-allowed_media_types') + 1], 'video');
   assert.ok(args.includes('-an')); assert.equal(args[args.lastIndexOf('-threads') + 1], '2');
-  for (const duration of [0, 0.49, 120.001, 600, Infinity, NaN]) assert.throws(() => dvrHlsArgs('fixture', duration, '/private'));
+  assert.ok(!args.includes('-hls_segment_type')); assert.match(args[args.indexOf('-hls_segment_filename') + 1], /segment-%06d\.ts$/);
+  for (const duration of [0, 0.49, 120.001, 600, Infinity, NaN]) for (const transcode of [false, true]) assert.throws(() => dvrHlsArgs('fixture', duration, '/private', { transcode }));
 });
 
 test('historical playlist pins the preferred origin and rejects sliding or contradictory indexes', () => {
@@ -122,19 +155,22 @@ test('EVENT HLS paces at 1x and retains its historical origin beyond the former 
     const child = spawn(binary, ['-hide_banner', '-loglevel', 'error', '-nostdin', ...pacing, '-i', path.join(f.root, 'source.mp4'), ...args.slice(args.indexOf('-i') + 2)], settings);
     processes.push(child); return child;
   } });
-  execFileSync(ffmpegPath, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-t', '20', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-y', path.join(f.root, 'source.mp4')]);
+  // Passthrough segments follow the source GOP, so mimic the recorder's 2s GOP.
+  execFileSync(ffmpegPath, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=25', '-t', '20', '-c:v', 'libx264', '-threads', '1', '-g', '50', '-keyint_min', '50', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-y', path.join(f.root, 'source.mp4')]);
   const started = Date.now(), session = await f.manager.begin({ ...request, duration: 18 }); await session.wait();
   const firstMs = Date.now() - started;
   console.log(`[DVR HLS 1x fixture] requestedSeconds=18 firstSegmentMs=${firstMs}`);
-  assert.ok(firstMs >= 1500 && firstMs < 6500); assert.equal(processes[0].exitCode, null, 'playback starts while input is still arriving');
+  // A 2s segment under -re (FFmpeg 7: 0.5s initial burst, no encoder latency in copy mode) lands at ~1.5s; unpaced input lands in tens of ms.
+  assert.ok(firstMs >= 1000 && firstMs < 6500, `firstMs ${firstMs}`); assert.equal(processes[0].exitCode, null, 'playback starts while input is still arriving');
   const app = express(); app.use(express.json()); app.get('/console/api/dvr-preview/:sessionId/:filename', f.manager.serve);
   app.post('/console/api/dvr-preview/stop', async (req, res) => { await f.manager.stopClient(req.body.client, req.body.generation); res.status(204).end(); });
-  const origin = 'https://fixture.example', gateway = createPublicGateway(app, { token: 'fixture-hls-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('fixture-password') });
+  const origin = 'https://fixture.example', gateway = createConsoleGateway(app, { secret: 'fixture-hls-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('fixture-password') });
   const server = gateway.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`, prefix = `/console/api/dvr-preview/${session.id}`;
   assert.equal((await fetch(`${base}${prefix}/index.m3u8`)).status, 401);
-  assert.equal((await fetch(`${base}${prefix}/segment-000000.ts`)).status, 401);
+  assert.equal((await fetch(`${base}${prefix}/segment-000000.m4s`)).status, 401);
+  assert.equal((await fetch(`${base}${prefix}/init.mp4`)).status, 401);
   const login = await fetch(`${base}/status/login`, { method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'fixture-password' }) });
   const headers = { Cookie: login.headers.get('set-cookie').split(';')[0] };
   assert.equal((await fetch(`${base}/console/api/dvr-preview/stop`, { method: 'POST', headers: { ...headers, Origin: 'https://other.example', 'Content-Type': 'application/json' }, body: JSON.stringify({ client: request.client, generation: 2 }) })).status, 403);
@@ -143,7 +179,11 @@ test('EVENT HLS paces at 1x and retains its historical origin beyond the former 
   const playlist = await first.text(); assert.doesNotMatch(playlist, /private-|rtsp:\/\/|fixture\.invalid/);
   assert.match(playlist, /#EXT-X-PLAYLIST-TYPE:EVENT\b/);
   assert.match(playlist, /#EXT-X-START:TIME-OFFSET=0,PRECISE=YES\b/);
-  assert.match(playlist, /#EXT-X-MEDIA-SEQUENCE:0\b/); assert.match(playlist, /segment-000000\.ts/);
+  assert.match(playlist, /#EXT-X-MEDIA-SEQUENCE:0\b/); assert.match(playlist, /segment-000000\.m4s/);
+  assert.match(playlist, /^#EXT-X-MAP:URI="init\.mp4"$/m);
+  const init = await fetch(`${base}${prefix}/init.mp4`, { headers }); assert.equal(init.status, 200);
+  assert.equal(init.headers.get('content-type'), 'video/mp4'); const initBytes = Buffer.from(await init.arrayBuffer());
+  assert.equal(initBytes.toString('ascii', 4, 8), 'ftyp');
   const playlistHead = await fetch(`${base}${prefix}/index.m3u8`, { headers, method: 'HEAD' });
   assert.equal(playlistHead.status, 200); assert.ok(Number(playlistHead.headers.get('content-length')) >= Buffer.byteLength(playlist));
   const playlistRange = await fetch(`${base}${prefix}/index.m3u8`, { headers: { ...headers, Range: 'bytes=8-48' } });
@@ -152,38 +192,45 @@ test('EVENT HLS paces at 1x and retains its historical origin beyond the former 
   assert.equal((await fetch(`${base}${prefix}/index.m3u8`, { headers: { ...headers, Range: 'bytes=999999999-' } })).status, 416);
   const ifRange = await fetch(`${base}${prefix}/index.m3u8`, { headers: { ...headers, Range: 'bytes=0-7', 'If-Range': '"old-index"' } });
   assert.equal(ifRange.status, 200); assert.match(await ifRange.text(), /#EXT-X-START:TIME-OFFSET=0,PRECISE=YES/);
-  const segmentName = playlist.split(/\r?\n/).find(line => /^segment-\d{6}\.ts$/.test(line)); assert.ok(segmentName);
+  const segmentName = playlist.split(/\r?\n/).find(line => /^segment-\d{6}\.m4s$/.test(line)); assert.ok(segmentName);
   const segmentUrl = `${base}${prefix}/${segmentName}`;
-  const full = await fetch(segmentUrl, { headers }); assert.equal(full.status, 200); assert.equal(Buffer.from(await full.arrayBuffer())[0], 0x47);
+  const full = await fetch(segmentUrl, { headers }); assert.equal(full.status, 200); assert.equal(full.headers.get('content-type'), 'video/mp4');
+  assert.ok(['styp', 'moof'].includes(Buffer.from(await full.arrayBuffer()).toString('ascii', 4, 8)));
+  assert.equal((await fetch(`${base}${prefix}/segment-000000.ts`, { headers })).status, 404, 'passthrough sessions never serve TS names');
   const partial = await fetch(segmentUrl, { headers: { ...headers, Range: 'bytes=0-187' } }); assert.equal(partial.status, 206); assert.equal((await partial.arrayBuffer()).byteLength, 188);
   assert.equal((await fetch(segmentUrl, { headers, method: 'HEAD' })).status, 200);
   assert.equal((await fetch(segmentUrl, { headers: { ...headers, Range: 'bytes=999999999-' } })).status, 416);
   for (const name of ['private.json', 'segment-000000.ts.tmp', '%2e%2e%2fdevices.json']) assert.equal((await fetch(`${base}${prefix}/${name}`, { headers })).status, 404);
   assert.equal((await fetch(`${base}${prefix}/`, { headers })).status, 404);
   await delay(12400);
-  const later = await (await fetch(`${base}${prefix}/index.m3u8`, { headers })).text(); assert.notEqual(later, playlist); assert.match(later, /segment-000006\.ts/);
-  assert.match(later, /#EXT-X-MEDIA-SEQUENCE:0\b/); assert.match(later, /segment-000000\.ts/);
+  const later = await (await fetch(`${base}${prefix}/index.m3u8`, { headers })).text(); assert.notEqual(later, playlist); assert.match(later, /segment-000006\.m4s/);
+  assert.match(later, /#EXT-X-MEDIA-SEQUENCE:0\b/); assert.match(later, /segment-000000\.m4s/);
   assert.equal((await fetch(segmentUrl, { headers })).status, 200, 'historical first segment remains available after 12 seconds');
-  const metadata = JSON.parse(execFileSync(ffprobePath, ['-v', 'error', '-show_entries', 'stream=codec_name,width,height,start_time:format=start_time', '-of', 'json', path.join(session.directory, segmentName)], { encoding: 'utf8' }));
-  assert.ok(metadata.streams.some(stream => stream.codec_name === 'h264' && stream.width <= 1280 && stream.height <= 720));
+  const joined = path.join(f.root, 'joined.mp4');
+  fs.writeFileSync(joined, Buffer.concat([initBytes, fs.readFileSync(path.join(session.directory, segmentName))]));
+  const metadata = JSON.parse(execFileSync(ffprobePath, ['-v', 'error', '-show_entries', 'stream=codec_name,width,height:format=start_time', '-of', 'json', joined], { encoding: 'utf8' }));
+  assert.ok(metadata.streams.some(stream => stream.codec_name === 'h264' && stream.width === 320 && stream.height === 180), 'source is copied, not scaled');
   console.log(`[DVR HLS first PTS] seconds=${metadata.format.start_time}`);
-  assert.equal(Number(metadata.format.start_time), 0, 'MPEG-TS must not add its usual 1.4s timeline offset');
+  // Copy keeps the source's B-frame composition delay (x264 fixture: 2 frames); there is no 1.4s MPEG-TS offset.
+  const firstPts = Number(metadata.format.start_time); assert.ok(firstPts >= 0 && firstPts < 0.2, `first PTS ${firstPts}`);
   let complete = later;
   while (!complete.includes('#EXT-X-ENDLIST') && Date.now() - started < 28000) {
     await delay(500);
     const response = await fetch(`${base}${prefix}/index.m3u8`, { headers }); assert.equal(response.status, 200);
     complete = await response.text();
-    assert.match(complete, /#EXT-X-MEDIA-SEQUENCE:0\b/); assert.match(complete, /segment-000000\.ts/);
+    assert.match(complete, /#EXT-X-MEDIA-SEQUENCE:0\b/); assert.match(complete, /segment-000000\.m4s/);
     assert.equal((complete.match(/#EXT-X-START:/g) || []).length, 1);
   }
   assert.match(complete, /#EXT-X-ENDLIST/);
-  const segments = complete.split(/\r?\n/).filter(line => /^segment-\d{6}\.ts$/.test(line));
-  assert.equal(segments.length, 9, 'all 18 seconds survive the former six-segment rolling window');
+  const segments = complete.split(/\r?\n/).filter(line => /^segment-\d{6}\.m4s$/.test(line));
+  // Copy splits only on source keyframes; B-frame delay may add a short tail segment.
+  const covered = [...complete.matchAll(/^#EXTINF:([\d.]+),/gm)].reduce((sum, match) => sum + Number(match[1]), 0);
+  assert.ok(segments.length >= 9 && segments.length <= 10 && Math.abs(covered - 18) < 0.5, `all 18 seconds survive the former six-segment rolling window (${segments.length} segments, ${covered}s)`);
   assert.ok(segments.every(name => fs.existsSync(path.join(session.directory, name))));
   assert.equal((await fetch(segmentUrl, { headers })).status, 200, 'the original fragment remains available after ENDLIST');
   assert.equal(f.manager.current, session, 'normal encoder exit retains media until idle/stop cleanup');
-  fs.symlinkSync(path.join(f.root, 'source.mp4'), path.join(session.directory, 'segment-999999.ts'));
-  assert.ok([404, 410].includes((await fetch(`${base}${prefix}/segment-999999.ts`, { headers })).status));
+  fs.symlinkSync(path.join(f.root, 'source.mp4'), path.join(session.directory, 'segment-999999.m4s'));
+  assert.ok([404, 410].includes((await fetch(`${base}${prefix}/segment-999999.m4s`, { headers })).status));
   await session.stop('test complete'); assert.ok(processes[0].exitCode !== null || processes[0].signalCode !== null);
   assert.deepEqual(fs.readdirSync(f.directory), []); assert.equal((await fetch(segmentUrl, { headers })).status, 410);
 });
@@ -192,7 +239,7 @@ test('full 120-second EVENT retains all segments through ENDLIST with stable PTS
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dvr-hls-event-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   // Accelerated packaging test, distinct from the real-time first-segment test.
-  const args = dvrHlsArgs('rtsp://fixture.invalid/source', 120, root);
+  const args = dvrHlsArgs('rtsp://fixture.invalid/source', 120, root, { transcode: true });
   execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=25', ...args.slice(args.indexOf('-i') + 2)], { timeout: 50000 });
   const playlist = historicalHlsPlaylist(fs.readFileSync(path.join(root, 'index.m3u8'), 'utf8')).toString();
   const segments = playlist.split('\n').filter(line => /^segment-\d{6}\.ts$/.test(line));
@@ -208,6 +255,34 @@ test('full 120-second EVENT retains all segments through ENDLIST with stable PTS
   assert.ok(bytes < 64 * 1024 * 1024); assert.ok(segments.every(name => fs.statSync(path.join(root, name)).size <= 8 * 1024 * 1024));
 });
 
+test('passthrough HLS keeps source codec and resolution in decodable fMP4 segments; live rolling keeps init.mp4', { timeout: 60000 }, t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dvr-hls-copy-')), source = path.join(root, 'source.mp4');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  // Recorder-like source: H.264 with a 2s GOP, larger than the old 720p transcode target would keep.
+  execFileSync(ffmpegPath, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=1600x900:r=25', '-t', '30', '-c:v', 'libx264', '-preset', 'ultrafast', '-g', '50', '-keyint_min', '50', '-sc_threshold', '0', '-pix_fmt', 'yuv420p', '-y', source], { timeout: 40000 });
+  for (const live of [false, true]) {
+    const directory = path.join(root, live ? 'live' : 'event'); fs.mkdirSync(directory);
+    const args = dvrHlsArgs('rtsp://fixture.invalid', 30, directory, { live });
+    execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-i', source, ...args.slice(args.indexOf('-i') + 2)], { timeout: 20000 });
+    const text = (live ? liveHlsPlaylist : historicalHlsPlaylist)(fs.readFileSync(path.join(directory, 'index.m3u8'), 'utf8')).toString();
+    assert.match(text, /^#EXT-X-MAP:URI="init\.mp4"$/m);
+    const names = text.split('\n').filter(line => /^segment-\d{6}\.m4s$/.test(line));
+    assert.equal(names.length, live ? 6 : 15, text); assert.ok(fs.statSync(path.join(directory, 'init.mp4')).size > 0);
+    if (!live) assert.match(text, /#EXT-X-ENDLIST/); else assert.ok(!fs.existsSync(path.join(directory, 'segment-000000.m4s')));
+    const bytes = fs.readdirSync(directory).reduce((sum, name) => sum + fs.statSync(path.join(directory, name)).size, 0);
+    console.log(`[DVR HLS passthrough] live=${live} segments=${names.length} totalBytes=${bytes} capBytes=${dvrHlsSessionByteLimit(30)}`);
+    assert.ok(bytes < dvrHlsSessionByteLimit(30));
+    for (const name of [names[0], names.at(-1)]) {
+      const joined = path.join(root, `joined-${live}-${name}.mp4`);
+      fs.writeFileSync(joined, Buffer.concat([fs.readFileSync(path.join(directory, 'init.mp4')), fs.readFileSync(path.join(directory, name))]));
+      execFileSync(ffmpegPath, ['-v', 'error', '-xerror', '-i', joined, '-f', 'null', '-'], { timeout: 10000 });
+      const probe = JSON.parse(execFileSync(ffprobePath, ['-v', 'error', '-show_streams', '-of', 'json', joined], { encoding: 'utf8' }));
+      assert.equal(probe.streams.length, 1); assert.equal(probe.streams[0].codec_name, 'h264');
+      assert.equal(probe.streams[0].width, 1600); assert.equal(probe.streams[0].height, 900);
+    }
+  }
+});
+
 test('HLS HTTP preparation accepts up to 120 seconds and rejects oversized groups before starting work', async () => {
   const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
   const begin = source.indexOf("app.get('/console/api/dvrs/:id/stream', async (req, res, next) => {");
@@ -216,7 +291,7 @@ test('HLS HTTP preparation accepts up to 120 seconds and rejects oversized group
   const manager = { accept: () => 1, current: null, begin: async args => { calls.push(args); return { id: 'fixture-session', wait: async () => {}, stop: async () => {} }; } };
   const context = vm.createContext({ app: { get(_path, fn) { handler = fn; } }, AbortController, DVR_HLS_MAX_SECONDS,
     exportRecoveryBlocked: false, getRunningTask: () => null, getConsoleDvr: () => ({ id: 'fixture' }),
-    CHANNEL_PATTERN: /^\d+$/, getConsoleDvrHls: () => manager, consolePreviewGeneration: 0, activePreview: null, consoleDvrHls: null, consoleDvrSdk: null,
+    CHANNEL_PATTERN: /^\d+$/, readPreviewConfig: () => readPreviewConfig({}), previewCodecForTracks, getConsoleDvrHls: () => manager, consolePreviewGeneration: 0, activePreview: null, consoleDvrHls: null, consoleDvrSdk: null,
     dvrRtspUrl(_device, channel, { duration }) { return `rtsp://fixture.invalid/${channel}?duration=${duration}`; }, mainDvrChannel: x => x });
   vm.runInContext(source.slice(begin, end), context);
   const app = express(); app.get('/preview', handler);
@@ -255,15 +330,17 @@ test('live and historical HLS share one manager and await old process shutdown',
   await tick(); assert.equal(children.length, 1);
   children[0].close(null); const next = await live;
   assert.equal(old.finished, true); assert.equal(next.live, true); assert.equal(children.length, 2);
-  fs.writeFileSync(path.join(next.directory, 'segment-000008.ts'), Buffer.from([0x47, 1, 2]));
-  fs.writeFileSync(path.join(next.directory, 'index.m3u8'), '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:8\n#EXTINF:2,\nsegment-000008.ts\n');
+  fs.writeFileSync(path.join(next.directory, 'segment-000008.m4s'), Buffer.from([0, 1, 2]));
+  fs.writeFileSync(path.join(next.directory, 'index.m3u8'), '#EXTM3U\n#EXT-X-MEDIA-SEQUENCE:8\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2,\nsegment-000008.m4s\n');
+  await delay(20); assert.equal(manager.current, next, 'fMP4 is not ready without its init section');
+  fs.writeFileSync(path.join(next.directory, 'init.mp4'), Buffer.from([0, 0, 0, 8]));
   await next.wait(); assert.equal(manager.current, next);
 });
 
 test('offline live HLS rolls segments, is H264 720p-compatible, and each segment decodes', { timeout: 30000 }, t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dvr-live-hls-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const args = dvrHlsArgs('rtsp://fixture.invalid', 30, root, { live: true });
+  const args = dvrHlsArgs('rtsp://fixture.invalid', 30, root, { live: true, transcode: true });
   execFileSync(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25', ...args.slice(args.indexOf('-i') + 2)], { timeout: 25000 });
   const text = liveHlsPlaylist(fs.readFileSync(path.join(root, 'index.m3u8'), 'utf8')).toString();
   assert.match(text, /#EXT-X-MEDIA-SEQUENCE:9\b/); assert.doesNotMatch(text, /#EXT-X-START|PLAYLIST-TYPE/);
@@ -284,7 +361,7 @@ test('live HLS route chooses live RTSP and 600 second cap, preserving prefixed r
   const manager = { accept: () => 1, current: null, begin: async args => { calls.push(args); return { id: 'fixture-session', wait: async () => {}, stop: async () => {} }; } };
   const context = vm.createContext({ app: { get(_path, _guard, fn) { handler = fn; } }, preparationGuard() {}, AbortController,
     exportRecoveryBlocked: false, getRunningTask: () => null, getConsoleDvr: () => ({ id: 'fixture' }),
-    CHANNEL_PATTERN: /^\d+$/, getConsoleDvrHls: () => manager, consolePreviewGeneration: 0, activePreview: null, consoleDvrHls: null, consoleDvrSdk: null,
+    CHANNEL_PATTERN: /^\d+$/, readPreviewConfig: () => readPreviewConfig({}), previewCodecForTracks, getConsoleDvrHls: () => manager, consolePreviewGeneration: 0, activePreview: null, consoleDvrHls: null, consoleDvrSdk: null,
     readConsoleDvrChannels: async () => [{ id: '201', substreamId: '202' }],
     dvrRtspUrl(_device, channel, { live }) { assert.equal(live, true); return `rtsp://fixture.invalid/${channel}`; }, mainDvrChannel: x => x });
   vm.runInContext(source.slice(begin, end), context);
@@ -346,7 +423,7 @@ test('live HLS HTTP first waiter disconnect does not cancel shared fallback for 
   let handler;
   const context = vm.createContext({ app: { get(_path, _guard, fn) { handler = fn; } }, preparationGuard() {}, AbortController,
     exportRecoveryBlocked: false, getRunningTask: () => null, getConsoleDvr: () => ({ id: 'fixture' }),
-    CHANNEL_PATTERN: /^\d+$/, getConsoleDvrHls: () => f.manager, consolePreviewGeneration: 0, activePreview: null, consoleDvrHls: f.manager, consoleDvrSdk: null,
+    CHANNEL_PATTERN: /^\d+$/, readPreviewConfig: () => readPreviewConfig({}), previewCodecForTracks, getConsoleDvrHls: () => f.manager, consolePreviewGeneration: 0, activePreview: null, consoleDvrHls: f.manager, consoleDvrSdk: null,
     readConsoleDvrChannels: async () => [{ id: '201', substreamId: '202' }],
     dvrRtspUrl: (_device, channel) => `rtsp://fixture.invalid/${channel}`, mainDvrChannel: x => x });
   vm.runInContext(source.slice(begin, end), context);

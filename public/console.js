@@ -219,6 +219,7 @@ async function start(bootstrap = null) {
     setConnection('服务在线');
     const serverTime = Date.parse(bootstrap.generatedAt); if (Number.isFinite(serverTime)) state.serverClockOffset = serverTime - Date.now();
     state.configRevision = bootstrap.configRevision || null;
+    state.previewTranscode = typeof bootstrap.preview?.transcode === 'boolean' ? bootstrap.preview.transcode : null;
     fillDvrDevices(bootstrap.dvrs || []);
     fillCameras(bootstrap.cameras || []);
     state.activeTaskCount = bootstrap.activeTaskCount;
@@ -821,6 +822,8 @@ async function loadSegments({ preserveRange = false, keepLive = false } = {}) {
   else updatePreviewPlaceholder('这一天没有录像', '');
   const emptyNotice = !state.segments.length && typeof data.notice === 'string' ? data.notice : '';
   if (emptyNotice) $('timeline').querySelector('.timeline-empty').textContent = emptyNotice;
+  // A kept live preview the browser cannot decode must keep its codec notice.
+  if (state.undecodablePreview && state.segments.length) return;
   setPlaybackNotice(emptyNotice || (state.segments.length
     ? ''
     : state.playbackSource === 'mediamtx' ? 'MediaMTX 这一天没有本地录像；切换「海康 DVR 回放」再查。' : '海康 DVR 这一天没有录像；可以换日期或通道。'),
@@ -934,7 +937,7 @@ function clearReplay() {
   stopHlsPreview();
   const video = $('replay-player');
   state.playRequestId++; state.pendingLocalSeek = null; state.previewMode = 'replay';
-  state.previewFailed = false; state.playbackWaiting = false;
+  state.previewFailed = false; state.playbackWaiting = false; state.undecodablePreview = false;
   state.playbackAutoplay = false; state.playbackFormats = []; state.playFormat = ''; state.playBounds = null; state.followPlayback = false;
   video.onerror = null;
   video.muted = true;
@@ -1090,16 +1093,18 @@ function startDvrLive() {
   const requestId = ++state.playRequestId, start = Date.now();
   state.playbackAutoplay = true; state.followPlayback = false;
   state.playBounds = { start, duration: 600, end: start + 600000, camera: state.selectedCamera, date: state.date };
-  state.playbackFormats = prefersStandardMp4() ? ['hls', 'compat'] : ['fmp4', 'compat'];
+  state.playbackFormats = dvrPreviewFormats({ live: true, standardMp4: prefersStandardMp4(), transcode: state.previewTranscode });
   const video = $('replay-player'); video.hidden = false; video.controls = false; video.removeAttribute('controls'); video.playsInline = true;
   video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', ''); $('player-placeholder').hidden = true;
-  updateCursor(); loadPlaybackFormat(requestId, start, 600); syncReplayToggle();
+  updateCursor();
+  if (blockUndecodableDvrPreview(true)) return;
+  loadPlaybackFormat(requestId, start, 600); syncReplayToggle();
 }
 async function playAt(ms, { autoplay = true, segmentOverride = null } = {}) {
   state.mediaLive?.close(); state.mediaLive = null; state.lastFramePending = null;
   $('replay-player').srcObject = null;
   stopHlsPreview();
-  state.previewMode = 'replay'; state.previewFailed = false; state.playbackWaiting = false;
+  state.previewMode = 'replay'; state.previewFailed = false; state.playbackWaiting = false; state.undecodablePreview = false;
   const segment = state.segments.find(item => { const b = segmentBounds(item); return (!segmentOverride || item === segmentOverride) && ms >= b.start && ms < b.end; });
   if (!segment) { clearReplay(); setPlaybackNotice('这个时间点没有录像。', true); return; }
   const requestId = ++state.playRequestId; state.pendingLocalSeek = null;
@@ -1111,8 +1116,11 @@ async function playAt(ms, { autoplay = true, segmentOverride = null } = {}) {
   const video = $('replay-player');
   video.controls = false; video.removeAttribute('controls'); video.playsInline = true;
   video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', '');
-  state.playbackFormats = state.playbackSource === 'dvr' && state.dvrSdkDevices?.[$('dvr-select').value] ? ['sdk'] : state.playbackSource === 'dvr' ? prefersStandardMp4() ? ['hls', 'fmp4', 'compat'] : ['fmp4', 'compat'] : prefersStandardMp4() ? ['mp4', 'fmp4'] : ['fmp4', 'mp4'];
+  state.playbackFormats = state.playbackSource === 'dvr'
+    ? dvrPreviewFormats({ sdk: Boolean(state.dvrSdkDevices?.[$('dvr-select').value]), standardMp4: prefersStandardMp4(), transcode: state.previewTranscode })
+    : prefersStandardMp4() ? ['mp4', 'fmp4'] : ['fmp4', 'mp4'];
   video.pause(); syncReplayToggle();
+  if (state.playbackSource === 'dvr' && blockUndecodableDvrPreview(false)) return;
   loadPlaybackFormat(requestId, start, duration);
 }
 function prefersStandardMp4() {
@@ -1121,10 +1129,71 @@ function prefersStandardMp4() {
   const safari = /Safari\//.test(ua) && !/(Chrome|CriOS|Edg|OPR|FxiOS|Firefox)/.test(ua);
   return ios || safari;
 }
+// DVR preview candidates. `compat` is server-side libx264 and is only offered
+// when bootstrap does not report the transcode fallback as disabled.
+function dvrPreviewFormats({ sdk = false, live = false, standardMp4 = false, transcode = null } = {}) {
+  if (sdk && !live) return ['sdk'];
+  const formats = live ? standardMp4 ? ['hls', 'compat'] : ['fmp4', 'compat'] : standardMp4 ? ['hls', 'fmp4', 'compat'] : ['fmp4', 'compat'];
+  return transcode === false ? formats.filter(format => format !== 'compat') : formats;
+}
+// Mirrors lib/preview-config.js normalizePreviewCodec for ISAPI videoCodecType values.
+function normalizeVideoCodec(value) {
+  const text = typeof value === 'string' ? value.trim().toLowerCase().replace(/[\s._-]/g, '') : '';
+  if (/^(h265|hevc|smarth265)\+?$/.test(text)) return 'hevc';
+  if (/^(h264|avc|smarth264)\+?$/.test(text)) return 'h264';
+  return 'unknown';
+}
+// Same track choice as the server: live tries the substream then the main track;
+// recordings use the main track. Mixed or missing codecs stay unknown.
+function dvrPreviewCodec(channel, live = false) {
+  if (!channel) return 'unknown';
+  const codecs = new Set([...(live && channel.substreamId ? [channel.substreamCodec] : []), channel.codec].map(normalizeVideoCodec));
+  return codecs.size === 1 ? [...codecs][0] : 'unknown';
+}
+function browserDecodesHevc(video, MediaSourceType) {
+  const type = 'video/mp4; codecs="hvc1.1.6.L93.B0"';
+  let native = '', mse = false;
+  try { native = video?.canPlayType?.(type) || ''; } catch {}
+  try { mse = MediaSourceType?.isTypeSupported?.(type) === true; } catch {}
+  return native !== '' || mse;
+}
+// Source-stream HEVC that the browser cannot decode would only occupy an NVR
+// playback session, so it is refused before any preview request.
+function hevcPreviewBlocked({ codec, transcode, decodesHevc }) {
+  return codec === 'hevc' && transcode === false && !decodesHevc;
+}
+function videoCodecLabel(codec) {
+  return codec === 'hevc' ? 'H.265 / HEVC' : codec === 'h264' ? 'H.264' : '编码未知';
+}
+function undecodablePreviewNotice(codec) {
+  return `当前浏览器无法解码该录像（${videoCodecLabel(codec)}），请改用 MediaMTX 回放或直接导出成片。`;
+}
+function selectedDvrChannelInfo() {
+  const deviceId = $('dvr-select')?.value, channel = String($('dvr-channel')?.value || '');
+  return state.dvrChannelCache?.[deviceId]?.data?.channels?.find(item => String(item.id) === channel) || null;
+}
+function blockUndecodableDvrPreview(live) {
+  const codec = dvrPreviewCodec(selectedDvrChannelInfo(), live);
+  if (!hevcPreviewBlocked({ codec, transcode: state.previewTranscode, decodesHevc: browserDecodesHevc($('replay-player'), globalThis.MediaSource) })) return false;
+  state.playbackFormats = []; state.playbackAutoplay = false; state.previewFailed = true; state.undecodablePreview = true;
+  const video = $('replay-player'); video.pause(); video.removeAttribute('src'); video.load();
+  restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
+  setPlaybackNotice(undecodablePreviewNotice(codec), true);
+  return true;
+}
+// Every source-stream candidate failed: release the server preview, drop the
+// progressive stream and tell the user which codec the browser rejected.
+function failSourceStreamPreview() {
+  stopHlsPreview();
+  const video = $('replay-player'); video.pause(); video.removeAttribute('src'); video.load();
+  state.previewFailed = true; state.playbackAutoplay = false; state.undecodablePreview = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
+  setPlaybackNotice(undecodablePreviewNotice(dvrPreviewCodec(selectedDvrChannelInfo(), state.previewMode === 'live')), true);
+}
 function loadPlaybackFormat(requestId, start, duration) {
   if (requestId !== state.playRequestId) return;
   const format = state.playbackFormats.shift();
   if (!format) {
+    if (state.playbackSource === 'dvr' && state.previewTranscode === false) { failSourceStreamPreview(); return; }
     state.previewFailed = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
     setPlaybackNotice(state.playbackSource === 'dvr'
       ? state.previewMode === 'live' ? '实时预览失败，请检查设备连接或视频解码。' : '未能读取或解码 DVR 录像，请检查所选通道、录像时段和设备连接。'
@@ -1251,6 +1320,7 @@ function handlePlaybackError() {
     loadPlaybackFormat(state.playRequestId, bounds.start, bounds.duration);
     return;
   }
+  if (state.playbackSource === 'dvr' && state.previewTranscode === false) { failSourceStreamPreview(); return; }
   state.previewFailed = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
   setPlaybackNotice(state.playbackSource === 'dvr'
     ? state.previewMode === 'live' ? '实时预览失败，请检查设备连接或视频解码。' : '未能读取或解码 DVR 录像，请检查所选通道、录像时段和设备连接。'
@@ -2348,6 +2418,7 @@ async function refreshState() {
   if (outputVersion === outputRequest) acceptOutputs(data.outputs);
   if (request !== stateRequest) return;
   reconcileDvrHttpSamplePending();
+  if (typeof data.preview?.transcode === 'boolean') state.previewTranscode = data.preview.transcode;
   state.activeTaskCount = data.activeTaskCount; state.exportActiveTaskCount = data.exportActiveTaskCount; state.uploadActiveTaskCount = data.uploadActiveTaskCount; state.tasks = data.tasks || []; state.uploads = data.uploads || []; renderTasks();
   renderSettings(data.settings || {}, data.integrations || {});
   const snapshot = JSON.stringify([state.tasks.map(task => [task.taskId, task.status]), state.uploads.map(task => [task.id, task.status, task.progress])]);

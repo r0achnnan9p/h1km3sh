@@ -7,6 +7,7 @@ import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 
 async function fixture(t, env, seed = () => {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-listener-'));
@@ -65,16 +66,35 @@ async function launchOnFreePort(t, env, seed, { expectBlocked = false } = {}) {
   }
   assert.fail(app.output());
 }
+// Device configuration is only reachable through the console gateway (Console_API).
+const gatewayOrigin = 'https://camera.example.test';
+const gatewayPassword = 'native-listener-pass'; // Test-only fixture.
+async function launchWithGateway(t, env) {
+  const reserve = net.createServer().listen(0, '127.0.0.1'); await once(reserve, 'listening');
+  const publicPort = reserve.address().port; await new Promise(resolve => reserve.close(resolve));
+  const app = await launchOnFreePort(t, { HIKCLIP_PUBLIC_PORT: String(publicPort), HIKCLIP_PUBLIC_BIND: '127.0.0.1',
+    HIKCLIP_PUBLIC_BASE_URL: `${gatewayOrigin}/h1km3sh`, HIKCLIP_GATEWAY_SECRET: '', HIKCLIP_GATEWAY_SECRET_FILE: '',
+    HIKCLIP_STATUS_PASSWORD_HASH: createStatusPasswordHash(gatewayPassword, Buffer.alloc(16, 3)), ...env });
+  const gateway = `http://127.0.0.1:${publicPort}`;
+  const login = await fetch(gateway + '/status/login', { method: 'POST', headers: { Origin: gatewayOrigin, 'Content-Type': 'application/json' }, body: JSON.stringify({ password: gatewayPassword }) });
+  assert.equal(login.status, 200, app.output());
+  const cookie = login.headers.get('set-cookie').split(';', 1)[0];
+  const config = await (await fetch(gateway + '/console/api/config', { headers: { Cookie: cookie } })).json();
+  assert.ok(config.csrfToken);
+  const send = (method, route, body) => fetch(gateway + route, { method, body: JSON.stringify(body),
+    headers: { Cookie: cookie, Origin: gatewayOrigin, 'X-CSRF-Token': config.csrfToken, 'Content-Type': 'application/json' } });
+  return { ...app, send, revision: config.revision };
+}
+const newDvr = revision => ({ revision, name: 'fixture', ip: '192.0.2.1', username: 'fixture', password: 'fixture-password', forceSave: true });
 for (const mode of ['1', '0']) test(`profile ${mode} ${mode === '1' ? 'blocks' : 'allows'} explicit new device configuration`, async t => {
-  const app = await launchOnFreePort(t, { HIKCLIP_PREPARATION_ONLY: mode });
+  const app = await launchWithGateway(t, { HIKCLIP_PREPARATION_ONLY: mode });
   assert.equal(app.identity.preparationOnly, mode === '1');
-  const response = await fetch(`${app.base}/api/devices`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: 'fixture', ip: '192.0.2.1', username: 'fixture', password: 'fixture-password' }) });
+  const response = await app.send('POST', '/console/api/dvrs', newDvr(app.revision));
   assert.equal(response.status, mode === '1' ? 409 : 200);
   if (mode === '1') {
     assert.match((await response.json()).error, /HIKCLIP_PREPARATION_ONLY/);
     assert.equal(fs.existsSync(path.join(app.root, 'data/devices.json')), false);
-  }
+  } else assert.equal(fs.existsSync(path.join(app.root, 'data/devices.json')), true);
 });
 test('runtime health reports actual export recovery blockage', async t => {
   const app = await launchOnFreePort(t, { HIKCLIP_PREPARATION_ONLY: '0' }, root => {
@@ -84,18 +104,20 @@ test('runtime health reports actual export recovery blockage', async t => {
   assert.equal(app.identity.recoveryReady, false);
 });
 
-test('preparation device gate follows Express route aliases without encoded-path bypass', async t => {
-  const app = await launchOnFreePort(t, { HIKCLIP_PREPARATION_ONLY: '1' });
-  const body = JSON.stringify({ name: 'fixture', ip: '192.0.2.1', username: 'fixture', password: 'fixture-password' });
+test('preparation device gate has no route-alias or encoded-path bypass through the gateway', async t => {
+  const app = await launchWithGateway(t, { HIKCLIP_PREPARATION_ONLY: '1' });
   for (const [method, route, status] of [
-    ['POST', '/API/devices', 409], ['POST', '/Api/DeViCeS/', 409],
-    ['POST', '/API/DEVICES?alias=1', 409], ['PUT', '/API/DeViCeS/fixture', 409],
-    ['PUT', '/API/DeViCeS/fixture/ACTIVATE', 409],
-    ['POST', '/api/dev%69ces', 404], ['POST', '/api%2fdevices', 404],
-    ['POST', '/api/devices%2f', 404],
+    ['POST', '/console/api/dvrs', 409], ['POST', '/console/api/dvrs?alias=1', 409],
+    ['POST', '/CONSOLE/api/dvrs', 404], ['POST', '/console/api/DvRs/', 404], ['POST', '/console/api/dvrs/', 404],
+    ['POST', '/console/api/dv%72s', 404], ['POST', '/console/api%2fdvrs', 404], ['POST', '/console/api/dvrs%2f', 404],
   ]) {
-    const response = await fetch(app.base + route, { method, headers: { 'Content-Type': 'application/json' }, body });
+    const response = await app.send(method, route, newDvr(app.revision));
     assert.equal(response.status, status, `${method} ${route}`);
+  }
+  // The local listener only answers runtime health; legacy device routes are gone.
+  for (const route of ['/api/devices', '/API/devices', '/console/api/dvrs']) {
+    const response = await fetch(app.base + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(newDvr(app.revision)) });
+    assert.equal(response.status, 404, `local POST ${route}`);
   }
   assert.equal(fs.existsSync(path.join(app.root, 'data/devices.json')), false);
 });

@@ -57,8 +57,10 @@ print(json.dumps(dict(ok=True, code='completed', sdkCode=None, bytes=output.stat
     sdkChannel=34, requestedStart=config['start'], requestedEnd=config['end'],
     osdTimes=['20261001T213843Z'])))
 `, { mode: 0o600 });
-  for (const preview of [false, true]) {
-    await t.test(preview ? 'preview transcodes video and A-law audio' : 'export copies H264 and transcodes A-law audio', async () => {
+  for (const [preview, transcode, name] of [[false, false, 'export copies H264 and transcodes A-law audio'],
+    [true, false, 'preview copies H264 by default and transcodes A-law audio'],
+    [true, true, 'preview with transcode re-encodes video and A-law audio']]) {
+    await t.test(name, async () => {
       const calls = [];
       const adapter = createSdkAdapter({
         workerPath: worker, ffmpeg: ffmpegPath, ffprobe: ffprobePath,
@@ -70,9 +72,9 @@ print(json.dumps(dict(ok=True, code='completed', sdkCode=None, bytes=output.stat
           return spawn(binary, args, options);
         },
       });
-      const outputFile = path.join(root, preview ? 'preview.mp4' : 'export.mp4');
+      const outputFile = path.join(root, `${preview ? 'preview' : 'export'}${transcode ? '-transcode' : ''}.mp4`);
       const result = await adapter.sdkDownloadMp4({ device, channel: '201', startTime, endTime,
-        outputFile, curlDigest, preview });
+        outputFile, curlDigest, preview, transcode });
       assert.equal(result.transport, 'hcnetsdk');
       assert.equal(result.timingAccuracy, 'unverified-keyframe');
       assert.equal(result.requestedStart, startTime);
@@ -93,7 +95,7 @@ print(json.dumps(dict(ok=True, code='completed', sdkCode=None, bytes=output.stat
       await run(ffmpegPath, ['-nostdin', '-hide_banner', '-v', 'error', '-xerror', '-i', outputFile,
         '-map', '0:v:0', '-map', '0:a:0', '-f', 'null', '-'], { timeout: 30_000 });
       const conversion = calls.find(c => c.binary === ffmpegPath);
-      assert.equal(conversion.args[conversion.args.indexOf('-c:v') + 1], preview ? 'libx264' : 'copy');
+      assert.equal(conversion.args[conversion.args.indexOf('-c:v') + 1], preview && transcode ? 'libx264' : 'copy');
       assert.equal(conversion.args[conversion.args.indexOf('-c:a') + 1], 'aac');
       assert.ok(!(await fs.readdir(root)).some(name => name.startsWith('.hik-sdk-')));
     });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /** 生成仅可使用一次的公网控制台初始化码。 */
 import { resolveDataDir } from '../lib/data-dir.js';
-import { readStatusPasswordHash } from '../lib/mcp-security.js';
+import { readStatusPasswordHash } from '../lib/gateway-security.js';
 import { createStatusSetupCode } from '../lib/status-password-store.js';
 import path from 'node:path';
 

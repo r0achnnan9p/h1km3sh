@@ -122,9 +122,8 @@ function queueHarness(root) {
   vm.runInContext(`let sseClients = []; let consolePreviewGeneration = 0; let activePreview = null;
     ${slice('const activeTasks = new Map();', '// A read-only secondary instance')}
     function broadcastProgress(taskId, status, progress, message) { Object.assign(activeTasks.get(taskId), { status, progress, message }); }
-    ${slice('function getDashboardStatus()', "app.post('/api/bilibili/prepare'")}
-    ${slice('function signedMediaTask(', "app.get('/api/media-jobs/:id'")}
-    globalThis.api = { activeTasks, exportQueue, getDashboardStatus, signedMediaTask };`, context);
+    ${slice('function getDashboardStatus()', 'function startExportTask(')}
+    globalThis.api = { activeTasks, exportQueue, getDashboardStatus };`, context);
   return { ...context.api, recoveryStore, mediaJobs };
 }
 test('actual queue settlement, dashboard and both durable stores preserve safe diagnostics after restart', async t => {
@@ -142,7 +141,6 @@ test('actual queue settlement, dashboard and both durable stores preserve safe d
   task.failureDiagnostics = { ...good, uri: privateText, setupMedia: privateText, toJSON: () => privateText };
   h.recoveryStore.update(task); h.mediaJobs.save(task);
   assert.deepEqual(h.getDashboardStatus().tasks[0].failureDiagnostics, good);
-  assert.deepEqual(h.signedMediaTask(task).failureDiagnostics, good); assertSafe(h.signedMediaTask(task));
   for (const folder of ['queue', 'media']) for (const name of fs.readdirSync(path.join(root, folder))) {
     const raw = fs.readFileSync(path.join(root, folder, name), 'utf8'); assertSafe(JSON.parse(raw));
     const data = JSON.parse(raw); assert.deepEqual((data.task || data).failureDiagnostics, good);

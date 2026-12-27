@@ -319,12 +319,13 @@ test('公网录像控制台贯通认证、摄像头回放、成片保护、上�
     const clearResult = await clear.json(); assert.equal(clearResult.deletedCount, 2);
     assert.equal(fs.existsSync(completeCache), false); assert.equal(fs.existsSync(nestedCache), false); assert.equal(fs.existsSync(partialCache), true);
     const localComplete = path.join(downloadsDir, 'local-complete.hikraw'); fs.writeFileSync(localComplete, 'local'); fs.writeFileSync(localComplete + '.done', '');
-    const localClear = await request(appBase, '/api/cache', { method: 'DELETE' });
-    assert.equal(localClear.status, 200); assert.equal((await localClear.json()).deletedCount, 1);
-    assert.equal(fs.existsSync(localComplete), false); assert.equal(fs.existsSync(partialCache), true);
-    const localCache = await (await request(appBase, '/api/cache')).json();
-    assert.ok(localCache.files.some(file => file.filename === 'partial.hikraw' && !file.complete));
-    assert.equal(localCache.files.some(file => file.filename === 'complete.hikraw'), false);
+    // The legacy local cache API is gone: 30001 must not delete anything.
+    assert.equal((await request(appBase, '/api/cache', { method: 'DELETE' })).status, 404);
+    assert.equal(fs.existsSync(localComplete), true);
+    const consoleCache = await (await request(publicBase, '/console/api/cache', { cookie })).json();
+    assert.ok(consoleCache.files.some(file => file.filename === 'partial.hikraw' && !file.complete));
+    assert.ok(consoleCache.files.some(file => file.filename === 'local-complete.hikraw' && file.complete));
+    assert.equal(consoleCache.files.some(file => file.filename === 'complete.hikraw'), false);
   } finally {
     child.kill('SIGTERM');
     await Promise.race([new Promise(resolve => child.once('exit', resolve)), new Promise(resolve => setTimeout(resolve, 3000))]);

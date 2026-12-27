@@ -8,9 +8,8 @@ import vm from 'node:vm';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { RECOVERED_TASK, EXPORT_TERMINAL, resolveRecoveryDevice } from '../lib/export-recovery.js';
-import { createExportQueue } from '../lib/export-queue.js';
+import { createExportQueue, CAMERA_JOB, TASK_RESERVATION, TASK_COMPLETION } from '../lib/export-queue.js';
 import { compactToMs, compactToDisplay } from '../lib/hik-time.js';
-import { CAMERA_JOB, TASK_RESERVATION, TASK_COMPLETION } from '../lib/camera-jobs.js';
 import { dvrExportError, dvrExportFailure, isDvrExportError } from '../lib/dvr-export-errors.js';
 const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
@@ -36,17 +35,16 @@ function harness({ records = [], reconciled = [], reservedNames = [], previewCle
     downloadsDir: '/fixture', listCameras: () => [],
     allocateArtifact: () => ({ file: '/artifact/output.mp4', url: '/artifact/output.mp4' }),
     artifactWorkDir: () => '/fixture/work', cleanArtifactWork() {},
-    signedMediaTask: task => task,
     runRtspClipExport: pipeline, runMp4DownloadPipeline: pipeline,
   });
   vm.runInContext(`let sseClients = []; let consolePreviewGeneration = 0; let activePreview = { stop() { return previewStopped(); } };
     const CHANNEL_PATTERN = /^\\d{1,8}$/; const HIK_COMPACT_TIME_PATTERN = /^\\d{8}T\\d{6}Z$/;
     ${part('const activeTasks = new Map();', 'function broadcastProgress(')}
     ${part('function broadcastProgress(', '/** 当前正在跑的导出任务')}
-    ${part("app.post(['/api/export/stop'", '// 4. Export Video')}
+    ${part("app.post('/console/api/export/stop'", '// 4. Export Video')}
     ${part('function startCameraJob(', 'const mediaArchive =')}
     ${part('function restoreCameraJob(', 'function startScheduler(')}
-    ${part('function startExportTask(', "app.post('/api/export',")}
+    ${part('function startExportTask(', '// Must stay after every module-level Console_API registration.')}
     globalThis.api = { startExportTask, activeTasks, exportQueue, recoverExportTasks, previewGeneration: () => consolePreviewGeneration };`, Object.assign(context, { previewStopped: () => { previewsStopped++; return previewCleanup; } }));
   return { ...context.api, records, calls, gates, persisted, stopHandler, stopPaths, hook: (...args) => hook(...args), previewsStopped: () => previewsStopped };
 }
@@ -145,7 +143,7 @@ test('actual camera outer lease encompasses nested export and cleanup, then star
 
 test('actual stop endpoint cancels waiting work and reports running cleanup without starting next', async () => {
   const h = harness();
-  assert.deepEqual(Array.from(h.stopPaths), ['/api/export/stop', '/console/api/export/stop']);
+  assert.equal(h.stopPaths, '/console/api/export/stop');
   const invoke = body => { let code = 200, response; const res = { status(c) { code = c; return this; }, json(value) { response = value; return this; } }; h.stopHandler({ body }, res); return { code, response }; };
   assert.equal(invoke({}).code, 400); assert.equal(invoke({ taskId: 'missing' }).code, 404);
   const a = h.startExportTask(options);

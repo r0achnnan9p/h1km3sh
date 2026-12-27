@@ -1,0 +1,6807 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "H1kM3sh Console API",
+    "version": "1.0.0",
+    "description": "`/console/api/*` 是唯一对外 API，只经 Console_Gateway（HIKCLIP_PUBLIC_PORT）同源提供；30001 只保留本机探活 `/api/runtime-health`，不在本契约内。另含网关自带的 `/status/login`、`/status/logout`、`/api/status/overview`。\n\n**与路由清单的对应约定**（`lib/console-routes.js` 的 CONSOLE_ROUTES 为单一事实来源，契约测试逐条比对）：\n\n- 每个清单条目对应 `paths[entry.path][entry.method 小写]` 的一个操作，反之亦然；HEAD 条目单独登记为 `head` 操作。\n\n- `session: true` ⇔ 操作级 `security: [{ \"consoleSession\": [] }]`；`session: false` ⇔ 操作级 `security: []`。文档没有顶层 security。\n\n- 每个操作都写出布尔值 `x-hikclip-csrf`（= entry.csrf）、`x-hikclip-same-origin`（= 方法不是 GET/HEAD）、`x-hikclip-range`（= entry.range === true）、`x-hikclip-config-owner`（= entry.configOwner === true），以及字符串 `x-hikclip-kind`（= entry.kind）与 `x-hikclip-owner`（= entry.owner）。\n\n- `x-hikclip-csrf: true` 的操作同时引用 `#/components/parameters/XCsrfToken`（请求头 X-CSRF-Token，取自 GET /console/api/config、/console/api/settings 或 /console/api/upload-accounts 返回的 csrfToken）。\n\n- 路径参数的 `schema.pattern` 等于清单中对应正则的 `source`。\n\n**网关通用行为**：未登记的方法或路径返回 404 空响应体；非 GET/HEAD 请求的 Origin 与公网基础地址不同源时返回 403 ORIGIN_MISMATCH；需要会话而会话缺失或过期返回 401 SESSION_REQUIRED；CSRF 不符返回 403 CSRF_FAILED；请求体不是合法 JSON 返回 400 INVALID_JSON。所有响应带 Cache-Control: no-store。\n\n**错误格式**：JSON 失败响应统一为 ErrorEnvelope `{ success: false, error, code }`；`code` 取值与 HTTP 状态见 `components.x-hikclip-error-codes`。视频、图片、HLS 分片等非 JSON 接口在部分失败场景返回空响应体（各操作已注明）；流已开始写字节后出错时直接中断连接。\n\n**时间语义**：导出与计划使用录像机本地墙钟（不带时区）；DVR 预览 start 为 UTC ISO 8601（带 Z）；日期参数按上海日期。"
+  },
+  "servers": [
+    {
+      "url": "{baseUrl}",
+      "description": "HIKCLIP_PUBLIC_BASE_URL（HTTPS，可带子路径）。",
+      "variables": {
+        "baseUrl": {
+          "default": "https://console.example.com"
+        }
+      }
+    }
+  ],
+  "tags": [
+    {
+      "name": "session"
+    },
+    {
+      "name": "tasks"
+    },
+    {
+      "name": "export"
+    },
+    {
+      "name": "cache"
+    },
+    {
+      "name": "outputs"
+    },
+    {
+      "name": "uploads"
+    },
+    {
+      "name": "upload-accounts"
+    },
+    {
+      "name": "settings"
+    },
+    {
+      "name": "schedules"
+    },
+    {
+      "name": "config"
+    },
+    {
+      "name": "playback"
+    },
+    {
+      "name": "live"
+    },
+    {
+      "name": "dvr-preview"
+    }
+  ],
+  "paths": {
+    "/status/login": {
+      "post": {
+        "operationId": "login",
+        "tags": [
+          "session"
+        ],
+        "summary": "登录控制台",
+        "description": "同一来源地址 15 分钟内失败 5 次后锁定 15 分钟。",
+        "security": [],
+        "x-hikclip-owner": "gateway",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "password"
+                ],
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "登录成功。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "会话 Cookie（HttpOnly; Secure; SameSite=Strict；名称见 consoleSession 说明）。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "429": {
+            "$ref": "#/components/responses/Error429"
+          }
+        }
+      }
+    },
+    "/status/logout": {
+      "post": {
+        "operationId": "logout",
+        "tags": [
+          "session"
+        ],
+        "summary": "退出登录",
+        "description": "吊销当前 v3 会话 nonce，并取消本会话的上传账号连接尝试。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "gateway",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "204": {
+            "description": "已退出（空响应体），Set-Cookie 清除会话。",
+            "headers": {
+              "Set-Cookie": {
+                "description": "清除会话 Cookie。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/setup": {
+      "post": {
+        "operationId": "setup",
+        "tags": [
+          "session"
+        ],
+        "summary": "首次设置控制台密码",
+        "security": [],
+        "x-hikclip-owner": "gateway",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "password"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "description": "服务器输出的初始化码。"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "密码已设置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          }
+        }
+      }
+    },
+    "/console/api/events": {
+      "get": {
+        "operationId": "events",
+        "tags": [
+          "tasks"
+        ],
+        "summary": "任务状态 SSE",
+        "description": "约每 1.5 秒检查一次，状态变化时发送 `event: update`（data 为 DashboardStatus JSON）；会话失效时发送 `event: auth-expired`（data 为 `{}`）并关闭；无变化时每 15 秒发送注释行 `: keepalive`。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "gateway",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "sse",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "text/event-stream 事件流。",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                },
+                "x-hikclip-events": {
+                  "update": {
+                    "$ref": "#/components/schemas/DashboardStatus"
+                  },
+                  "auth-expired": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "503": {
+            "description": "状态数据源尚未配置（空响应体）"
+          }
+        }
+      }
+    },
+    "/api/status/overview": {
+      "get": {
+        "operationId": "statusOverview",
+        "tags": [
+          "tasks"
+        ],
+        "summary": "任务状态快照（网关自带）",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "gateway",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "当前任务、上传与集成状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "success"
+                      ],
+                      "properties": {
+                        "success": {
+                          "const": true
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/DashboardStatus"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/auth": {
+      "get": {
+        "operationId": "authState",
+        "tags": [
+          "session"
+        ],
+        "summary": "查询是否已设置控制台密码",
+        "description": "无需会话；响应不含 success 字段。",
+        "security": [],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "密码是否已设置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "configured"
+                  ],
+                  "properties": {
+                    "configured": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/console/api/bootstrap": {
+      "get": {
+        "operationId": "bootstrap",
+        "tags": [
+          "session"
+        ],
+        "summary": "控制台首屏数据",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "首屏所需的摄像头、录像机、成片、任务与设置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Bootstrap"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/console/api/password": {
+      "post": {
+        "operationId": "changePassword",
+        "tags": [
+          "session"
+        ],
+        "summary": "修改控制台密码",
+        "description": "成功后旧会话全部失效，需要重新登录。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "oldPassword",
+                  "password"
+                ],
+                "properties": {
+                  "oldPassword": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "密码已更新。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            },
+            "headers": {
+              "Set-Cookie": {
+                "description": "清除会话 Cookie。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          }
+        }
+      }
+    },
+    "/console/api/tasks": {
+      "get": {
+        "operationId": "listTasks",
+        "tags": [
+          "tasks"
+        ],
+        "summary": "任务状态快照",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "当前任务、上传与集成状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "success"
+                      ],
+                      "properties": {
+                        "success": {
+                          "const": true
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/DashboardStatus"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/console/api/export": {
+      "post": {
+        "operationId": "startExport",
+        "tags": [
+          "export"
+        ],
+        "summary": "提交导出任务",
+        "description": "所有导出汇聚到同一份任务状态与单飞守卫；相同请求复用运行中任务或已完成成片。`source` 为 mediamtx（默认）时按摄像头别名导出，会先核验录像目录覆盖；为 hikvision 时按录像机 + 通道导出。时间按录像机本地墙钟填写。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExportRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已受理、已在运行或复用已完成成片（reused=true，status=completed）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExportAccepted"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "description": "当前状态冲突（导出或预览占用、配置版本变化、准备模式等）。可能的 code：CONFLICT、EXPORT_BUSY、PREVIEW_SUPERSEDED、OUTPUT_EXISTS、OUTPUT_BUSY、OUTPUT_RENAME_PENDING、MEDIAMTX_GAPS。录像存在缺口且未接受时为 MEDIAMTX_GAPS（附 coverage）；同名成片或改名冲突为 CONFLICT。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "请求的区间没有可用录像。可能的 code：MEDIAMTX_EMPTY。MEDIAMTX_EMPTY：所选区间没有录像（附 coverage）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "description": "服务暂不可用或导出恢复尚未就绪。可能的 code：RECOVERY_BLOCKED、UNAVAILABLE。导出恢复尚未就绪。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      }
+    },
+    "/console/api/export/stop": {
+      "post": {
+        "operationId": "stopExport",
+        "tags": [
+          "export"
+        ],
+        "summary": "停止导出任务",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "taskId"
+                ],
+                "properties": {
+                  "taskId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已请求停止或任务已结束。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "message"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "message": {
+                      "type": "string",
+                      "enum": [
+                        "Task stopped",
+                        "Task already finished"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      }
+    },
+    "/console/api/tasks/{id}/dvr-http-sample": {
+      "post": {
+        "operationId": "startDvrHttpSample",
+        "tags": [
+          "tasks"
+        ],
+        "summary": "开始 DVR HTTP 兼容性诊断",
+        "description": "源码分发中该诊断不可用，通常返回 409。需要 v3 会话。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false,
+                "description": "必须是空对象。"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "诊断任务已受理。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "taskId"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "taskId": {
+                      "type": "string",
+                      "format": "uuid"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/cache": {
+      "get": {
+        "operationId": "listCache",
+        "tags": [
+          "cache"
+        ],
+        "summary": "列出 DVR 下载缓存",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "缓存文件（.hikraw）列表。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "files",
+                    "completeCount"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "filename",
+                          "size",
+                          "complete"
+                        ],
+                        "properties": {
+                          "filename": {
+                            "type": "string"
+                          },
+                          "size": {
+                            "type": "integer"
+                          },
+                          "complete": {
+                            "type": "boolean"
+                          }
+                        }
+                      }
+                    },
+                    "completeCount": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cleanCache",
+        "tags": [
+          "cache"
+        ],
+        "summary": "清理已完成的 DVR 下载缓存",
+        "description": "只删除带 .done 标记的完整 .hikraw；导出运行中返回 409。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "清理结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "deletedCount",
+                    "deletedSize",
+                    "skippedBusy"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "deletedCount": {
+                      "type": "integer"
+                    },
+                    "deletedSize": {
+                      "type": "integer"
+                    },
+                    "skippedBusy": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/console/api/outputs": {
+      "get": {
+        "operationId": "listOutputs",
+        "tags": [
+          "outputs"
+        ],
+        "summary": "成片库",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "按修改时间倒序的全部成片。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "outputs"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "outputs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Output"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/console/api/outputs/{id}/stream": {
+      "get": {
+        "operationId": "streamOutput",
+        "tags": [
+          "outputs"
+        ],
+        "summary": "播放或下载成片",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": true,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,2048}$"
+            }
+          },
+          {
+            "name": "download",
+            "in": "query",
+            "required": false,
+            "description": "为 1 时 Content-Disposition 为 attachment。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4 成片字节（完整内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "description": "inline 或 attachment; filename*=UTF-8''<文件名>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "MP4 成片字节（Range 部分内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Disposition": {
+                "description": "inline 或 attachment; filename*=UTF-8''<文件名>",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "description": "成片不存在（空响应体）"
+          },
+          "416": {
+            "description": "Range 无法满足（空响应体，带 Content-Range: bytes */size）。",
+            "headers": {
+              "Content-Range": {
+                "description": "bytes */size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/console/api/outputs/{id}/thumbnail": {
+      "get": {
+        "operationId": "outputThumbnail",
+        "tags": [
+          "outputs"
+        ],
+        "summary": "成片缩略图",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,2048}$"
+            }
+          },
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "description": "缓存版本号（来自 Output.thumbnailUrl），服务端忽略。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JPEG 缩略图。",
+            "content": {
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "description": "成片不存在（空响应体）"
+          },
+          "409": {
+            "description": "成片尚未就绪或已更新，带 Retry-After: 5（空响应体）"
+          },
+          "422": {
+            "description": "无法生成缩略图（空响应体）"
+          },
+          "500": {
+            "description": "内部错误（空响应体）"
+          },
+          "503": {
+            "description": "成片库恢复中或缩略图服务繁忙，带 Retry-After: 5（空响应体）"
+          },
+          "504": {
+            "description": "缩略图生成超时，带 Retry-After: 5（空响应体）"
+          }
+        }
+      }
+    },
+    "/console/api/outputs/{id}/recover-rename": {
+      "post": {
+        "operationId": "recoverOutputRename",
+        "tags": [
+          "outputs"
+        ],
+        "summary": "恢复未完成的成片改名",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,2048}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "恢复完成，返回最新成片库。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "outputs"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "outputs": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Output"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/outputs/{id}": {
+      "put": {
+        "operationId": "renameOutput",
+        "tags": [
+          "outputs"
+        ],
+        "summary": "重命名成片",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,2048}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "newName"
+                ],
+                "properties": {
+                  "newName": {
+                    "type": "string",
+                    "description": "简单的 .mp4 文件名，不含路径。"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "改名后的成片标识与地址（成片 ID 随路径变化）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "id",
+                    "filename",
+                    "relativePath",
+                    "streamUrl",
+                    "thumbnailUrl"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "filename": {
+                      "type": "string"
+                    },
+                    "relativePath": {
+                      "type": "string"
+                    },
+                    "streamUrl": {
+                      "type": "string"
+                    },
+                    "thumbnailUrl": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteOutput",
+        "tags": [
+          "outputs"
+        ],
+        "summary": "删除成片",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,2048}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "已删除。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "filename",
+                    "size"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "filename": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/outputs/{id}/upload/{provider}": {
+      "post": {
+        "operationId": "uploadOutput",
+        "tags": [
+          "uploads"
+        ],
+        "summary": "提交成片上传（bilibili / cloud189）",
+        "description": "服务器 worker、程序、登录态（以及 B 站封面）未就绪时返回 400。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_-]{1,2048}$"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:bilibili|cloud189)$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "上传任务已入队。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "job"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "job": {
+                      "$ref": "#/components/schemas/UploadJob"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/settings": {
+      "get": {
+        "operationId": "getSettings",
+        "tags": [
+          "settings"
+        ],
+        "summary": "上传设置与集成状态",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "上传设置、集成状态、封面状态与 CSRF Token。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateSettings",
+        "tags": [
+          "settings"
+        ],
+        "summary": "保存上传设置",
+        "description": "当前设置由服务器固定（B 站足球合集与标签、无标题前缀、天翼云盘目录 /H1kM3sh），只接受与固定值一致的字段。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "保存后的设置。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettingsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/settings/bilibili-cover": {
+      "get": {
+        "operationId": "getBilibiliCover",
+        "tags": [
+          "settings"
+        ],
+        "summary": "读取 B 站投稿封面",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "v",
+            "in": "query",
+            "required": false,
+            "description": "缓存破坏参数，服务端忽略。",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "封面图片。",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "image/jpeg": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      },
+      "put": {
+        "operationId": "putBilibiliCover",
+        "tags": [
+          "settings"
+        ],
+        "summary": "上传 B 站投稿封面",
+        "description": "请求体为原始图片字节，Content-Type 必须与内容一致；最大 5 MiB，最长边不超过 8192 像素。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "image/png": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 5242880
+              }
+            },
+            "image/jpeg": {
+              "schema": {
+                "type": "string",
+                "format": "binary",
+                "maxLength": 5242880
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "封面已保存。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "cover"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "cover": {
+                      "$ref": "#/components/schemas/CoverStatus"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Error413"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/upload-accounts": {
+      "get": {
+        "operationId": "listUploadAccounts",
+        "tags": [
+          "upload-accounts"
+        ],
+        "summary": "上传账号连接状态",
+        "description": "账号连接错误体额外带 `errorCode`（见 UploadAccountError）；`code` 仍按 HTTP 状态归入已登记错误码。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "各平台连接状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "accounts",
+                    "csrfToken",
+                    "reauthRequired"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "accounts": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UploadAccount"
+                      }
+                    },
+                    "csrfToken": {
+                      "type": "string"
+                    },
+                    "reauthRequired": {
+                      "type": "boolean",
+                      "description": "会话不是 v3 时为 true，写操作需要重新登录。"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/console/api/upload-accounts/{provider}/status": {
+      "get": {
+        "operationId": "uploadAccountStatus",
+        "tags": [
+          "upload-accounts"
+        ],
+        "summary": "查询扫码连接尝试状态",
+        "description": "账号连接错误体额外带 `errorCode`（见 UploadAccountError）；`code` 仍按 HTTP 状态归入已登记错误码。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:bilibili|cloud189)$"
+            }
+          },
+          {
+            "name": "attemptId",
+            "in": "query",
+            "required": true,
+            "description": "连接尝试 ID（UUID v4）；不允许其他查询参数。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "账号连接状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "account"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/UploadAccount"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/console/api/upload-accounts/{provider}/qr": {
+      "get": {
+        "operationId": "uploadAccountQr",
+        "tags": [
+          "upload-accounts"
+        ],
+        "summary": "读取扫码登录二维码",
+        "description": "二维码未就绪返回 404（errorCode=QR_NOT_READY），过期返回 410。账号连接错误体额外带 `errorCode`（见 UploadAccountError）；`code` 仍按 HTTP 状态归入已登记错误码。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:bilibili|cloud189)$"
+            }
+          },
+          {
+            "name": "attemptId",
+            "in": "query",
+            "required": true,
+            "description": "连接尝试 ID（UUID v4）；不允许其他查询参数。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "PNG 二维码。",
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "410": {
+            "$ref": "#/components/responses/Error410"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          }
+        }
+      }
+    },
+    "/console/api/upload-accounts/{provider}/start": {
+      "post": {
+        "operationId": "uploadAccountStart",
+        "tags": [
+          "upload-accounts"
+        ],
+        "summary": "开始扫码连接",
+        "description": "需要 v3 会话，否则 403 SESSION_REAUTH_REQUIRED。账号连接错误体额外带 `errorCode`（见 UploadAccountError）；`code` 仍按 HTTP 状态归入已登记错误码。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:bilibili|cloud189)$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {
+                  "replace": {
+                    "type": "boolean",
+                    "description": "已存在登录时需为 true 才会替换。"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "账号连接状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "account"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/UploadAccount"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/upload-accounts/{provider}/cancel": {
+      "post": {
+        "operationId": "uploadAccountCancel",
+        "tags": [
+          "upload-accounts"
+        ],
+        "summary": "取消扫码连接",
+        "description": "需要 v3 会话，否则 403 SESSION_REAUTH_REQUIRED。账号连接错误体额外带 `errorCode`（见 UploadAccountError）；`code` 仍按 HTTP 状态归入已登记错误码。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:bilibili|cloud189)$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "attemptId"
+                ],
+                "properties": {
+                  "attemptId": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "账号连接状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "account"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/UploadAccount"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/upload-accounts/{provider}/verify": {
+      "post": {
+        "operationId": "uploadAccountVerify",
+        "tags": [
+          "upload-accounts"
+        ],
+        "summary": "验证已保存的登录",
+        "description": "需要 v3 会话，否则 403 SESSION_REAUTH_REQUIRED。账号连接错误体额外带 `errorCode`（见 UploadAccountError）；`code` 仍按 HTTP 状态归入已登记错误码。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:bilibili|cloud189)$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "账号连接状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "account"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/UploadAccount"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/upload-accounts/{provider}/disconnect": {
+      "post": {
+        "operationId": "uploadAccountDisconnect",
+        "tags": [
+          "upload-accounts"
+        ],
+        "summary": "断开账号连接",
+        "description": "需要 v3 会话，否则 403 SESSION_REAUTH_REQUIRED。账号连接错误体额外带 `errorCode`（见 UploadAccountError）；`code` 仍按 HTTP 状态归入已登记错误码。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:bilibili|cloud189)$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "账号连接状态。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "account"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "account": {
+                      "$ref": "#/components/schemas/UploadAccount"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "500": {
+            "$ref": "#/components/responses/Error500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/uploads/cloud189/{id}/verify": {
+      "post": {
+        "operationId": "cloud189Verify",
+        "tags": [
+          "uploads"
+        ],
+        "summary": "核实天翼云盘上传结果",
+        "description": "仅适用于状态为 unknown 且 uploadPhase 为 remote_started 的任务；需要 v3 会话。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false,
+                "description": "必须是空对象。"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果；`code` 为领域结果码，不是错误码。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cloud189RecoveryResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/uploads/cloud189/{id}/retry": {
+      "post": {
+        "operationId": "cloud189Retry",
+        "tags": [
+          "uploads"
+        ],
+        "summary": "确认重试天翼云盘上传",
+        "description": "仅适用于状态为 unknown 且 uploadPhase 为 remote_started 的任务；需要 v3 会话。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirmRetry"
+                ],
+                "properties": {
+                  "confirmRetry": {
+                    "const": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果；`code` 为领域结果码，不是错误码。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cloud189RecoveryResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/uploads/cloud189/{id}/archive": {
+      "post": {
+        "operationId": "cloud189Archive",
+        "tags": [
+          "uploads"
+        ],
+        "summary": "移除待确认的天翼云盘记录",
+        "description": "仅适用于状态为 unknown 且 uploadPhase 为 remote_started 的任务；需要 v3 会话。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false,
+                "description": "必须是空对象。"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果；`code` 为领域结果码，不是错误码。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cloud189RecoveryResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/uploads/cloud189/{id}/restore": {
+      "post": {
+        "operationId": "cloud189Restore",
+        "tags": [
+          "uploads"
+        ],
+        "summary": "恢复已移除的天翼云盘记录",
+        "description": "仅适用于状态为 unknown 且 uploadPhase 为 remote_started 的任务；需要 v3 会话。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "properties": {},
+                "additionalProperties": false,
+                "description": "必须是空对象。"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果；`code` 为领域结果码，不是错误码。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Cloud189RecoveryResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/schedules": {
+      "get": {
+        "operationId": "listSchedules",
+        "tags": [
+          "schedules"
+        ],
+        "summary": "定时导出计划",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "全部计划。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "schedules"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "schedules": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Schedule"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          }
+        }
+      }
+    },
+    "/console/api/schedules/{id}": {
+      "put": {
+        "operationId": "updateSchedule",
+        "tags": [
+          "schedules"
+        ],
+        "summary": "修改定时导出计划",
+        "description": "只修改提供的字段；scheduler 每分钟重读计划文件，无需重启。跨字段规则（结束晚于开始、触发不早于结束）只在两端同时提供时校验。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "修改后的计划。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "schedule"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "schedule": {
+                      "$ref": "#/components/schemas/Schedule"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      }
+    },
+    "/console/api/config": {
+      "get": {
+        "operationId": "getConfig",
+        "tags": [
+          "config"
+        ],
+        "summary": "来源配置快照",
+        "description": "不返回设备密码，只返回 hasPassword。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "responses": {
+          "200": {
+            "description": "录像机、摄像头映射、MediaMTX 地址与配置版本。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs": {
+      "post": {
+        "operationId": "addDvr",
+        "tags": [
+          "config"
+        ],
+        "summary": "添加录像机",
+        "description": "配置写操作：必须带当前 `revision`（来自 GET /console/api/config），不一致返回 409；准备模式（HIKCLIP_PREPARATION_ONLY=1）返回 409；恢复队列未就绪返回 503。成功时返回最新配置快照。 默认先做连接测试，失败时返回 502 且 forceSaveRequired=true；带 forceSave=true 可跳过测试保存。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "name",
+                  "ip",
+                  "username",
+                  "password"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "ip": {
+                    "type": "string",
+                    "maxLength": 128,
+                    "description": "主机名或 IP，不含协议、端口或路径。"
+                  },
+                  "httpPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "default": 80
+                  },
+                  "rtspPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535,
+                    "default": 554
+                  },
+                  "username": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "password": {
+                    "type": "string",
+                    "maxLength": 512
+                  },
+                  "forceSave": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回最新配置快照（含 csrfToken）。连接测试执行时附 probe。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/ConfigSnapshot"
+                    },
+                    {
+                      "type": "object",
+                      "required": [],
+                      "properties": {
+                        "probe": {
+                          "$ref": "#/components/schemas/DeviceProbe"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "description": "上游设备或服务失败。可能的 code：UPSTREAM_FAILED、DVR_AUTH_FAILED、DVR_PROBE_FAILED、DVR_SNAPSHOT_FAILED。DVR_AUTH_FAILED 或 DVR_PROBE_FAILED，附 forceSaveRequired=true。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs/{id}": {
+      "patch": {
+        "operationId": "updateDvr",
+        "tags": [
+          "config"
+        ],
+        "summary": "修改录像机",
+        "description": "配置写操作：必须带当前 `revision`（来自 GET /console/api/config），不一致返回 409；准备模式（HIKCLIP_PREPARATION_ONLY=1）返回 409；恢复队列未就绪返回 503。成功时返回最新配置快照。 修改地址、端口或用户名时必须重新提供密码；仍被任务引用时不能修改连接字段。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "ip": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "httpPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "rtspPort": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 65535
+                  },
+                  "username": {
+                    "type": "string",
+                    "maxLength": 128
+                  },
+                  "password": {
+                    "type": "string",
+                    "maxLength": 512
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回最新配置快照（含 csrfToken）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteDvr",
+        "tags": [
+          "config"
+        ],
+        "summary": "删除录像机",
+        "description": "配置写操作：必须带当前 `revision`（来自 GET /console/api/config），不一致返回 409；准备模式（HIKCLIP_PREPARATION_ONLY=1）返回 409；恢复队列未就绪返回 503。成功时返回最新配置快照。 仍有摄像头映射或任务引用时返回 409。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回最新配置快照（含 csrfToken）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs/{id}/test": {
+      "post": {
+        "operationId": "testDvr",
+        "tags": [
+          "config"
+        ],
+        "summary": "测试录像机连接",
+        "description": "配置写操作：必须带当前 `revision`（来自 GET /console/api/config），不一致返回 409；准备模式（HIKCLIP_PREPARATION_ONLY=1）返回 409；恢复队列未就绪返回 503。成功时返回最新配置快照。 同一时间只允许一项设备检查。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "设备信息与通道列表。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "success"
+                      ],
+                      "properties": {
+                        "success": {
+                          "const": true
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/DeviceProbe"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "description": "上游设备或服务失败。可能的 code：UPSTREAM_FAILED、DVR_AUTH_FAILED、DVR_PROBE_FAILED、DVR_SNAPSHOT_FAILED。DVR_AUTH_FAILED 或 DVR_PROBE_FAILED。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs/{id}/snapshot": {
+      "post": {
+        "operationId": "snapshotDvr",
+        "tags": [
+          "config"
+        ],
+        "summary": "抓取通道当前画面",
+        "description": "配置写操作：必须带当前 `revision`（来自 GET /console/api/config），不一致返回 409；准备模式（HIKCLIP_PREPARATION_ONLY=1）返回 409；恢复队列未就绪返回 503。成功时返回最新配置快照。 导出或待恢复任务未结束时返回 409。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "channel"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "channel": {
+                    "type": "string",
+                    "pattern": "^\\d{1,8}$"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "单张 JPEG 画面。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "imageDataUrl"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "imageDataUrl": {
+                      "type": "string",
+                      "description": "data:image/jpeg;base64,…"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "description": "上游设备或服务失败。可能的 code：UPSTREAM_FAILED、DVR_AUTH_FAILED、DVR_PROBE_FAILED、DVR_SNAPSHOT_FAILED。DVR_AUTH_FAILED 或 DVR_SNAPSHOT_FAILED。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/cameras": {
+      "put": {
+        "operationId": "saveCameras",
+        "tags": [
+          "config"
+        ],
+        "summary": "保存摄像头映射",
+        "description": "配置写操作：必须带当前 `revision`（来自 GET /console/api/config），不一致返回 409；准备模式（HIKCLIP_PREPARATION_ONLY=1）返回 409；恢复队列未就绪返回 503。成功时返回最新配置快照。 整体替换映射列表。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "cameras"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "cameras": {
+                    "type": "array",
+                    "maxItems": 512,
+                    "items": {
+                      "$ref": "#/components/schemas/CameraMapping"
+                    }
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回最新配置快照（含 csrfToken）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/mediamtx": {
+      "put": {
+        "operationId": "saveMediaMtx",
+        "tags": [
+          "config"
+        ],
+        "summary": "保存 MediaMTX Playback 地址",
+        "description": "配置写操作：必须带当前 `revision`（来自 GET /console/api/config），不一致返回 409；准备模式（HIKCLIP_PREPARATION_ONLY=1）返回 409；恢复队列未就绪返回 503。成功时返回最新配置快照。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "revision",
+                  "playbackUrl"
+                ],
+                "properties": {
+                  "revision": {
+                    "type": "string"
+                  },
+                  "playbackUrl": {
+                    "type": "string",
+                    "format": "uri",
+                    "maxLength": 2048,
+                    "description": "无账号密码、无路径的 HTTP(S) 服务根地址。"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "返回最新配置快照（含 csrfToken）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigSnapshot"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          }
+        }
+      }
+    },
+    "/console/api/playback/{camera}/segments": {
+      "get": {
+        "operationId": "mediaMtxSegments",
+        "tags": [
+          "playback"
+        ],
+        "summary": "MediaMTX 某日录像区段",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "description": "上海日期 YYYY-MM-DD。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按开始时间排序的区段。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "camera",
+                    "date",
+                    "segments"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "camera": {
+                      "type": "string"
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "segments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Segment"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          }
+        }
+      }
+    },
+    "/console/api/playback/{camera}/stream": {
+      "get": {
+        "operationId": "mediaMtxStream",
+        "tags": [
+          "playback"
+        ],
+        "summary": "MediaMTX 录像回放（原码流）",
+        "description": "format=fmp4（默认）直接转发 MediaMTX 的分片 MP4，不支持 Range；format=mp4 先在服务端取完整 MP4 再按 Range 提供。开始新回放会停止当前预览。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": true,
+        "parameters": [
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "description": "开始时间（ISO 8601）。",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": true,
+            "description": "时长（秒）。",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 21600
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "回放格式。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fmp4",
+                "mp4"
+              ],
+              "default": "fmp4"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4 视频字节（完整内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "MP4 视频字节（Range 部分内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "416": {
+            "description": "Range 无法满足（空响应体，带 Content-Range: bytes */size）。",
+            "headers": {
+              "Content-Range": {
+                "description": "bytes */size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      },
+      "head": {
+        "operationId": "mediaMtxStreamHead",
+        "tags": [
+          "playback"
+        ],
+        "summary": "MediaMTX 录像回放（只取响应头）",
+        "description": "与 GET 相同，但不返回响应体。\n\nformat=fmp4（默认）直接转发 MediaMTX 的分片 MP4，不支持 Range；format=mp4 先在服务端取完整 MP4 再按 Range 提供。开始新回放会停止当前预览。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": true,
+        "parameters": [
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "description": "开始时间（ISO 8601）。",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": true,
+            "description": "时长（秒）。",
+            "schema": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "maximum": 21600
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "回放格式。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fmp4",
+                "mp4"
+              ],
+              "default": "fmp4"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4 视频字节（完整内容）（HEAD：无响应体）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "MP4 视频字节（Range 部分内容）（HEAD：无响应体）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "416": {
+            "description": "Range 无法满足（空响应体，带 Content-Range: bytes */size）。（HEAD：无响应体）",
+            "headers": {
+              "Content-Range": {
+                "description": "bytes */size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      }
+    },
+    "/console/api/playback/{camera}/live/options": {
+      "get": {
+        "operationId": "mediaMtxLiveOptions",
+        "tags": [
+          "live"
+        ],
+        "summary": "WHEP ICE 服务器信息",
+        "description": "代替 WHEP 的 OPTIONS 预检；ICE 服务器经 Link 头返回。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "空响应体。",
+            "headers": {
+              "Link": {
+                "description": "WHEP ICE 服务器（rel=\"ice-server\"），可能缺省。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          }
+        }
+      }
+    },
+    "/console/api/playback/{camera}/live/whep": {
+      "post": {
+        "operationId": "mediaMtxWhep",
+        "tags": [
+          "live"
+        ],
+        "summary": "建立 WHEP 直播会话",
+        "description": "与其他预览共享全局单路预览限制；导出进行中返回 409。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/sdp": {
+              "schema": {
+                "type": "string",
+                "maxLength": 131072,
+                "description": "SDP offer，必须以 v=0 开头。"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "SDP answer。",
+            "headers": {
+              "Location": {
+                "description": "相对地址 sessions/{session}。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "ETag": {
+                "description": "MediaMTX 提供时转发。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/sdp": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          }
+        }
+      }
+    },
+    "/console/api/playback/{camera}/live/sessions/{session}": {
+      "patch": {
+        "operationId": "mediaMtxWhepPatch",
+        "tags": [
+          "live"
+        ],
+        "summary": "发送 trickle ICE 候选",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/trickle-ice-sdpfrag": {
+              "schema": {
+                "type": "string",
+                "maxLength": 131072
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "已转发（空响应体）。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "mediaMtxWhepDelete",
+        "tags": [
+          "live"
+        ],
+        "summary": "结束 WHEP 直播会话",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "camera",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+            }
+          },
+          {
+            "name": "session",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "已结束（空响应体）。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs/{id}/channels": {
+      "get": {
+        "operationId": "dvrChannels",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "录像机主码流通道列表",
+        "description": "结果缓存 60 秒；`codec` / `substreamCodec` 取自 ISAPI videoCodecType。准备模式返回 409。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "通道列表与回放传输方式。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "channels",
+                    "playbackTransport"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "channels": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DvrChannel"
+                      }
+                    },
+                    "playbackTransport": {
+                      "type": "string",
+                      "enum": [
+                        "rtsp",
+                        "hcnetsdk"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs/{id}/segments": {
+      "get": {
+        "operationId": "dvrSegments",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "录像机某日录像区段",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "DVR 通道号。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,8}$"
+            }
+          },
+          {
+            "name": "date",
+            "in": "query",
+            "required": true,
+            "description": "上海日期 YYYY-MM-DD。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "按开始时间排序的区段（真实时间轴）。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "success",
+                    "date",
+                    "channel",
+                    "segments"
+                  ],
+                  "properties": {
+                    "success": {
+                      "const": true
+                    },
+                    "date": {
+                      "type": "string"
+                    },
+                    "channel": {
+                      "type": "string"
+                    },
+                    "segments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Segment"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs/{id}/stream": {
+      "get": {
+        "operationId": "dvrStream",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "录像机历史回放预览",
+        "description": "全局只保留一路预览；导出或恢复进行中返回 409；被更新的请求替代时返回 409（可能为空响应体）。\n\nformat=fmp4（默认）：渐进式 fMP4 原码流（-c:v copy），时长 0.5–21600 秒。\n\nformat=compat：libx264 兼容转码，仅在服务器开启 HIKCLIP_PREVIEW_TRANSCODE=1 时可用，否则 400 BAD_REQUEST（`服务器未开启兼容转码。`）。\n\nformat=hls：时长 0.5–120 秒，需要 client 与 generation；首个分片就绪后 302 跳转到 ../../dvr-preview/{sessionId}/index.m3u8。转码关闭时为 fMP4 分片（init.mp4 + segment-NNNNNN.m4s），开启时为 TS 分片。\n\nformat=sdk：仅限启用 HCNetSDK 的录像机，时长 1–30 秒，通道须为主码流（以 01 结尾），需要 client 与 generation；返回 JSON 准备结果，随后经 dvr-sdk-preview 地址读取。\n\nfMP4 / compat 响应与 HLS 302 带 X-Hikclip-Source-Codec 头。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "DVR 通道号（服务器按主码流回放）。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,8}$"
+            }
+          },
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "description": "开始时间（UTC ISO 8601，带 Z）。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?Z$"
+            }
+          },
+          {
+            "name": "duration",
+            "in": "query",
+            "required": true,
+            "description": "时长（秒），上限随 format 不同。",
+            "schema": {
+              "type": "number",
+              "minimum": 0.5,
+              "maximum": 21600
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "预览格式。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fmp4",
+                "compat",
+                "hls",
+                "sdk"
+              ],
+              "default": "fmp4"
+            }
+          },
+          {
+            "name": "client",
+            "in": "query",
+            "required": false,
+            "description": "预览客户端标识（同一浏览器页内稳定）。HLS / SDK 必填；fMP4 / compat 可选，提供时与 generation 一起做过期请求判定。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{8,80}$"
+            }
+          },
+          {
+            "name": "generation",
+            "in": "query",
+            "required": false,
+            "description": "预览请求代次，单调递增；较旧代次返回 409。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "fmp4 / compat：渐进式 MP4 视频流（无 Content-Length，不支持 Range）；sdk：准备结果 JSON。",
+            "headers": {
+              "X-Hikclip-Source-Codec": {
+                "description": "源视频编码提示，来自缓存的 ISAPI 通道列表（不额外打开 RTSP 会话）。",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "h264",
+                    "hevc",
+                    "unknown"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "type": "object",
+                      "required": [
+                        "success"
+                      ],
+                      "properties": {
+                        "success": {
+                          "const": true
+                        }
+                      }
+                    },
+                    {
+                      "$ref": "#/components/schemas/SdkPreviewPreparation"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "format=hls：HLS 会话已就绪。",
+            "headers": {
+              "Location": {
+                "description": "../../dvr-preview/{sessionId}/index.m3u8",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Hikclip-Source-Codec": {
+                "description": "源视频编码提示，来自缓存的 ISAPI 通道列表（不额外打开 RTSP 会话）。",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "h264",
+                    "hevc",
+                    "unknown"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      }
+    },
+    "/console/api/dvrs/{id}/live": {
+      "get": {
+        "operationId": "dvrLive",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "录像机实时预览",
+        "description": "默认优先使用子码流（存在时），stream=main 强制主码流；会话最长 600 秒。准备模式返回 409；导出或恢复进行中返回 409。\n\nformat=fmp4（默认）：渐进式 fMP4 原码流；format=compat 仅在开启转码时可用，否则 400 BAD_REQUEST。\n\nformat=hls：需要 client 与 generation，就绪后 302 跳转到 ../../dvr-preview/{sessionId}/index.m3u8。\n\n响应带 X-Hikclip-Source-Codec 头。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "name": "channel",
+            "in": "query",
+            "required": true,
+            "description": "DVR 通道号。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{1,8}$"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "description": "预览格式。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fmp4",
+                "compat",
+                "hls"
+              ],
+              "default": "fmp4"
+            }
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "required": false,
+            "description": "为 main 时只使用主码流。",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "main"
+              ]
+            }
+          },
+          {
+            "name": "client",
+            "in": "query",
+            "required": false,
+            "description": "预览客户端标识（同一浏览器页内稳定）。HLS / SDK 必填；fMP4 / compat 可选，提供时与 generation 一起做过期请求判定。",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-zA-Z0-9_-]{8,80}$"
+            }
+          },
+          {
+            "name": "generation",
+            "in": "query",
+            "required": false,
+            "description": "预览请求代次，单调递增；较旧代次返回 409。",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000000000000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "渐进式 MP4 视频流（不支持 Range）。",
+            "headers": {
+              "X-Hikclip-Source-Codec": {
+                "description": "源视频编码提示，来自缓存的 ISAPI 通道列表（不额外打开 RTSP 会话）。",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "h264",
+                    "hevc",
+                    "unknown"
+                  ]
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "302": {
+            "description": "format=hls：HLS 会话已就绪。",
+            "headers": {
+              "Location": {
+                "description": "../../dvr-preview/{sessionId}/index.m3u8",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Hikclip-Source-Codec": {
+                "description": "源视频编码提示，来自缓存的 ISAPI 通道列表（不额外打开 RTSP 会话）。",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "h264",
+                    "hevc",
+                    "unknown"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "$ref": "#/components/responses/Error404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          },
+          "502": {
+            "$ref": "#/components/responses/Error502"
+          },
+          "503": {
+            "$ref": "#/components/responses/Error503"
+          },
+          "504": {
+            "$ref": "#/components/responses/Error504"
+          }
+        }
+      }
+    },
+    "/console/api/dvr-preview/{sessionId}/{filename}": {
+      "get": {
+        "operationId": "dvrHlsFile",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "DVR HLS 索引与分片",
+        "description": "只服务当前 HLS 会话的文件；init.mp4 与 .m4s 仅在原码流（转码关闭）会话中存在，.ts 仅在转码会话中存在。带 If-Range 时总是返回完整内容。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "hls",
+        "x-hikclip-range": true,
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:index\\.m3u8|init\\.mp4|segment-\\d{6}\\.(?:ts|m4s))$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "index.m3u8 为 application/vnd.apple.mpegurl；init.mp4 与 segment-NNNNNN.m4s 为 video/mp4；segment-NNNNNN.ts 为 video/mp2t（完整内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp2t": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "index.m3u8 为 application/vnd.apple.mpegurl；init.mp4 与 segment-NNNNNN.m4s 为 video/mp4；segment-NNNNNN.ts 为 video/mp2t（Range 部分内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/vnd.apple.mpegurl": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              },
+              "video/mp2t": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "description": "文件不存在或不属于该会话类型（空响应体）"
+          },
+          "410": {
+            "description": "会话已结束或已被替换（空响应体）"
+          },
+          "416": {
+            "description": "Range 无法满足（空响应体，带 Content-Range: bytes */size）。",
+            "headers": {
+              "Content-Range": {
+                "description": "bytes */size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "索引文件无效（空响应体）"
+          }
+        }
+      },
+      "head": {
+        "operationId": "dvrHlsFileHead",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "DVR HLS 索引与分片（只取响应头）",
+        "description": "与 GET 相同，但不返回响应体。\n\n只服务当前 HLS 会话的文件；init.mp4 与 .m4s 仅在原码流（转码关闭）会话中存在，.ts 仅在转码会话中存在。带 If-Range 时总是返回完整内容。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "hls",
+        "x-hikclip-range": true,
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^(?:index\\.m3u8|init\\.mp4|segment-\\d{6}\\.(?:ts|m4s))$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "index.m3u8 为 application/vnd.apple.mpegurl；init.mp4 与 segment-NNNNNN.m4s 为 video/mp4；segment-NNNNNN.ts 为 video/mp2t（完整内容）（HEAD：无响应体）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "index.m3u8 为 application/vnd.apple.mpegurl；init.mp4 与 segment-NNNNNN.m4s 为 video/mp4；segment-NNNNNN.ts 为 video/mp2t（Range 部分内容）（HEAD：无响应体）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "description": "文件不存在或不属于该会话类型（空响应体）（HEAD：无响应体）"
+          },
+          "410": {
+            "description": "会话已结束或已被替换（空响应体）（HEAD：无响应体）"
+          },
+          "416": {
+            "description": "Range 无法满足（空响应体，带 Content-Range: bytes */size）。（HEAD：无响应体）",
+            "headers": {
+              "Content-Range": {
+                "description": "bytes */size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "索引文件无效（空响应体）（HEAD：无响应体）"
+          }
+        }
+      }
+    },
+    "/console/api/dvr-preview/stop": {
+      "post": {
+        "operationId": "stopDvrHls",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "停止 DVR HLS 预览",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client",
+                  "generation"
+                ],
+                "properties": {
+                  "client": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{8,80}$"
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "已停止或无需停止（空响应体）。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
+    "/console/api/dvr-sdk-preview/{sessionId}/media.mp4": {
+      "get": {
+        "operationId": "dvrSdkMedia",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "SDK 预览 MP4",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": true,
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SDK 预览 MP4 字节（完整内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "SDK 预览 MP4 字节（Range 部分内容）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "description": "会话 ID 无效（空响应体）"
+          },
+          "410": {
+            "description": "会话已结束或已被替换（空响应体）"
+          },
+          "416": {
+            "description": "Range 无法满足（空响应体，带 Content-Range: bytes */size）。",
+            "headers": {
+              "Content-Range": {
+                "description": "bytes */size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "425": {
+            "description": "预览尚未就绪（空响应体）"
+          }
+        }
+      },
+      "head": {
+        "operationId": "dvrSdkMediaHead",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "SDK 预览 MP4（只取响应头）",
+        "description": "与 GET 相同，但不返回响应体。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "stream",
+        "x-hikclip-range": true,
+        "parameters": [
+          {
+            "name": "sessionId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Range"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "SDK 预览 MP4 字节（完整内容）（HEAD：无响应体）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "SDK 预览 MP4 字节（Range 部分内容）（HEAD：无响应体）",
+            "headers": {
+              "Accept-Ranges": {
+                "description": "支持字节范围请求。",
+                "schema": {
+                  "type": "string",
+                  "const": "bytes"
+                }
+              },
+              "Content-Range": {
+                "description": "仅 206 响应：bytes start-end/size。",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "Content-Length": {
+                "description": "本次响应的字节数。",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "404": {
+            "description": "会话 ID 无效（空响应体）（HEAD：无响应体）"
+          },
+          "410": {
+            "description": "会话已结束或已被替换（空响应体）（HEAD：无响应体）"
+          },
+          "416": {
+            "description": "Range 无法满足（空响应体，带 Content-Range: bytes */size）。（HEAD：无响应体）",
+            "headers": {
+              "Content-Range": {
+                "description": "bytes */size",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "425": {
+            "description": "预览尚未就绪（空响应体）（HEAD：无响应体）"
+          }
+        }
+      }
+    },
+    "/console/api/dvr-sdk-preview/stop": {
+      "post": {
+        "operationId": "stopDvrSdk",
+        "tags": [
+          "dvr-preview"
+        ],
+        "summary": "停止 SDK 预览",
+        "description": "导出恢复未就绪时返回 409（空响应体）。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "client",
+                  "generation"
+                ],
+                "properties": {
+                  "client": {
+                    "type": "string",
+                    "pattern": "^[a-zA-Z0-9_-]{8,80}$"
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "已停止或无需停止（空响应体）。"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "consoleSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "hikclip_status",
+        "description": "登录后由 POST /status/login 设置的 HttpOnly 会话 Cookie。根路径部署时名称为 `hikclip_status`；HIKCLIP_PUBLIC_BASE_URL 带子路径时名称为 `hikclip_status_<sha256(子路径) 十六进制>`，Cookie Path 为该子路径。签名绑定 Gateway_Secret 与当前密码哈希。"
+      }
+    },
+    "parameters": {
+      "XCsrfToken": {
+        "name": "X-CSRF-Token",
+        "in": "header",
+        "required": true,
+        "description": "与当前会话绑定的 CSRF Token。",
+        "schema": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "Range": {
+        "name": "Range",
+        "in": "header",
+        "required": false,
+        "description": "单一字节范围，例如 bytes=0-1023 或 bytes=-500。",
+        "schema": {
+          "type": "string"
+        }
+      }
+    },
+    "responses": {
+      "Error400": {
+        "description": "请求参数、请求体或业务校验失败。可能的 code：BAD_REQUEST、INVALID_JSON。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error401": {
+        "description": "未登录、会话过期或需要重新登录。可能的 code：SESSION_REQUIRED。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error403": {
+        "description": "来源校验、CSRF 校验失败或需要重新登录（v3 会话）。可能的 code：ORIGIN_MISMATCH、CSRF_FAILED、SESSION_REAUTH_REQUIRED。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error404": {
+        "description": "资源不存在。可能的 code：NOT_FOUND。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error409": {
+        "description": "当前状态冲突（导出或预览占用、配置版本变化、准备模式等）。可能的 code：CONFLICT、EXPORT_BUSY、PREVIEW_SUPERSEDED、OUTPUT_EXISTS、OUTPUT_BUSY、OUTPUT_RENAME_PENDING、MEDIAMTX_GAPS。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error410": {
+        "description": "资源已过期。该状态码没有专属 code，按信封规则归入 4xx→BAD_REQUEST / 5xx→INTERNAL。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error413": {
+        "description": "请求体过大。可能的 code：PAYLOAD_TOO_LARGE。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error422": {
+        "description": "请求的区间没有可用录像。可能的 code：MEDIAMTX_EMPTY。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error429": {
+        "description": "尝试次数过多。可能的 code：RATE_LIMITED。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error500": {
+        "description": "服务器内部错误。可能的 code：INTERNAL。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error502": {
+        "description": "上游设备或服务失败。可能的 code：UPSTREAM_FAILED、DVR_AUTH_FAILED、DVR_PROBE_FAILED、DVR_SNAPSHOT_FAILED。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error503": {
+        "description": "服务暂不可用或导出恢复尚未就绪。可能的 code：RECOVERY_BLOCKED、UNAVAILABLE。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      },
+      "Error504": {
+        "description": "上游超时。该状态码没有专属 code，按信封规则归入 4xx→BAD_REQUEST / 5xx→INTERNAL。",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "ErrorEnvelope": {
+        "type": "object",
+        "required": [
+          "success",
+          "error",
+          "code"
+        ],
+        "additionalProperties": true,
+        "description": "JSON 错误响应体。部分接口附加字段：forceSaveRequired（录像机连接测试失败，可强制保存）、coverage（MediaMTX 覆盖情况）、errorCode（上传账号连接的细分原因）。",
+        "properties": {
+          "success": {
+            "const": false
+          },
+          "error": {
+            "type": "string",
+            "minLength": 1,
+            "description": "中文说明，可直接展示。"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "BAD_REQUEST",
+              "INVALID_JSON",
+              "SESSION_REQUIRED",
+              "ORIGIN_MISMATCH",
+              "CSRF_FAILED",
+              "SESSION_REAUTH_REQUIRED",
+              "NOT_FOUND",
+              "CONFLICT",
+              "EXPORT_BUSY",
+              "PREVIEW_SUPERSEDED",
+              "OUTPUT_EXISTS",
+              "OUTPUT_BUSY",
+              "OUTPUT_RENAME_PENDING",
+              "MEDIAMTX_GAPS",
+              "PAYLOAD_TOO_LARGE",
+              "MEDIAMTX_EMPTY",
+              "RATE_LIMITED",
+              "INTERNAL",
+              "UPSTREAM_FAILED",
+              "DVR_AUTH_FAILED",
+              "DVR_PROBE_FAILED",
+              "DVR_SNAPSHOT_FAILED",
+              "RECOVERY_BLOCKED",
+              "UNAVAILABLE"
+            ],
+            "description": "稳定错误码，对应 HTTP 状态见 components.x-hikclip-error-codes。"
+          }
+        }
+      },
+      "UploadAccountError": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ErrorEnvelope"
+          },
+          {
+            "type": "object",
+            "required": [
+              "errorCode"
+            ],
+            "properties": {
+              "errorCode": {
+                "type": "string",
+                "enum": [
+                  "PROVIDER_UNAVAILABLE",
+                  "PROVIDER_BUSY",
+                  "ATTEMPT_NOT_FOUND",
+                  "ATTEMPT_EXPIRED",
+                  "QR_NOT_READY",
+                  "LOGIN_FAILED",
+                  "VERIFY_FAILED",
+                  "NEEDS_LOGIN",
+                  "INVALID_REQUEST",
+                  "RECOVERY_BLOCKED",
+                  "PREPARATION_ONLY",
+                  "SESSION_REAUTH_REQUIRED",
+                  "REPLACE_CONFIRMATION_REQUIRED",
+                  "SESSION_REQUIRED"
+                ]
+              }
+            }
+          }
+        ],
+        "description": "上传账号连接接口的错误体。"
+      },
+      "Segment": {
+        "type": "object",
+        "required": [
+          "start",
+          "duration"
+        ],
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "duration": {
+            "type": "number",
+            "description": "秒。"
+          }
+        }
+      },
+      "Coverage": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "hasGaps": {
+            "type": "boolean"
+          },
+          "missingSeconds": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": true,
+        "description": "MediaMTX 录像覆盖情况。"
+      },
+      "Task": {
+        "type": "object",
+        "required": [
+          "taskId",
+          "status"
+        ],
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "queued / running / stopping / completed / error / cancelled 等。"
+          },
+          "queuePosition": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "progress": {
+            "type": "number"
+          },
+          "message": {
+            "type": "string",
+            "description": "设备账号与密码已替换为 [已隐藏]。"
+          },
+          "stage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stagePercent": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "filename": {
+            "type": "string"
+          },
+          "camera": {
+            "type": "string"
+          },
+          "start": {
+            "type": "string"
+          },
+          "end": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "coverage": {
+            "$ref": "#/components/schemas/Coverage"
+          },
+          "acceptGaps": {
+            "type": "boolean"
+          },
+          "failureCode": {
+            "type": "string"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "completedCount": {
+            "type": "integer"
+          },
+          "transferredBytes": {
+            "type": "integer"
+          },
+          "speed": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "speedX": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "dvrHttpSampleAvailable": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true,
+        "description": "任务快照；未列出的进度与诊断字段可能出现。"
+      },
+      "UploadJob": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "bilibili",
+              "cloud189"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "UploadSettings": {
+        "type": "object",
+        "required": [
+          "cloud189TargetPath",
+          "bilibiliTitlePrefix",
+          "bilibiliExtraTags",
+          "managedEnabled",
+          "bilibiliEnabled",
+          "cloud189Enabled",
+          "bilibiliSeasonId",
+          "bilibiliSectionId"
+        ],
+        "properties": {
+          "cloud189TargetPath": {
+            "type": "string"
+          },
+          "bilibiliTitlePrefix": {
+            "type": "string"
+          },
+          "bilibiliExtraTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "managedEnabled": {
+            "type": "boolean"
+          },
+          "bilibiliEnabled": {
+            "type": "boolean"
+          },
+          "cloud189Enabled": {
+            "type": "boolean"
+          },
+          "bilibiliSeasonId": {
+            "type": "integer"
+          },
+          "bilibiliSectionId": {
+            "type": "integer"
+          }
+        }
+      },
+      "UploadSettingsInput": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "cloud189TargetPath": {
+            "const": "/H1kM3sh"
+          },
+          "bilibiliTitlePrefix": {
+            "const": ""
+          },
+          "bilibiliExtraTags": {
+            "type": "array",
+            "maxItems": 9,
+            "items": {
+              "const": "足球"
+            }
+          },
+          "managedEnabled": {
+            "const": true
+          },
+          "bilibiliEnabled": {
+            "const": true
+          },
+          "cloud189Enabled": {
+            "const": true
+          },
+          "bilibiliSeasonId": {
+            "type": "integer"
+          },
+          "bilibiliSectionId": {
+            "type": "integer"
+          }
+        },
+        "additionalProperties": false,
+        "description": "所有字段可选；取值必须与服务器固定值一致（合集与分节编号必须等于当前值）。"
+      },
+      "Integrations": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "bilibiliEnabled": {
+            "type": "boolean"
+          },
+          "cloud189Enabled": {
+            "type": "boolean"
+          },
+          "webLoginSupported": {
+            "type": "boolean"
+          },
+          "bilibiliAccountState": {
+            "type": "string"
+          },
+          "cloud189AccountState": {
+            "type": "string"
+          },
+          "bilibiliCollectionConfigured": {
+            "type": "boolean"
+          },
+          "bilibiliCoverAvailable": {
+            "type": "boolean"
+          },
+          "managedUploads": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "additionalProperties": true,
+        "description": "上传集成状态（不含凭据）。"
+      },
+      "CoverStatus": {
+        "type": "object",
+        "required": [
+          "present",
+          "source"
+        ],
+        "properties": {
+          "present": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "server",
+              "missing"
+            ]
+          }
+        }
+      },
+      "SettingsResponse": {
+        "type": "object",
+        "required": [
+          "success",
+          "settings",
+          "integrations",
+          "cover",
+          "csrfToken"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "settings": {
+            "$ref": "#/components/schemas/UploadSettings"
+          },
+          "integrations": {
+            "$ref": "#/components/schemas/Integrations"
+          },
+          "cover": {
+            "$ref": "#/components/schemas/CoverStatus"
+          },
+          "csrfToken": {
+            "type": "string"
+          }
+        }
+      },
+      "DashboardStatus": {
+        "type": "object",
+        "required": [
+          "generatedAt",
+          "tasks",
+          "activeTaskCount",
+          "exportActiveTaskCount",
+          "uploadActiveTaskCount",
+          "uploads",
+          "settings",
+          "integrations"
+        ],
+        "properties": {
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            }
+          },
+          "activeTaskCount": {
+            "type": "integer"
+          },
+          "exportActiveTaskCount": {
+            "type": "integer"
+          },
+          "uploadActiveTaskCount": {
+            "type": "integer"
+          },
+          "uploads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadJob"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/UploadSettings"
+          },
+          "integrations": {
+            "$ref": "#/components/schemas/Integrations"
+          }
+        }
+      },
+      "Output": {
+        "type": "object",
+        "required": [
+          "id",
+          "filename",
+          "relativePath",
+          "streamUrl",
+          "size",
+          "modifiedAt",
+          "busy"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,2048}$"
+          },
+          "fileKey": {
+            "type": "string"
+          },
+          "filename": {
+            "type": "string"
+          },
+          "relativePath": {
+            "type": "string"
+          },
+          "thumbnailUrl": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "忙碌时为 null。"
+          },
+          "streamUrl": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer"
+          },
+          "modifiedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "busy": {
+            "type": "boolean"
+          },
+          "durationSeconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "renamePending": {
+            "type": "boolean"
+          },
+          "busyReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "export / rename / upload / 天翼云盘原因，或 null。"
+          },
+          "uploads": {
+            "type": "object",
+            "required": [],
+            "properties": {
+              "bilibili": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true
+              },
+              "cloud189": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      },
+      "ConsoleCamera": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "dvrId",
+          "dvrName",
+          "channel"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "dvrId": {
+            "type": "string"
+          },
+          "dvrName": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          }
+        }
+      },
+      "DvrSummary": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "Bootstrap": {
+        "type": "object",
+        "required": [
+          "success",
+          "generatedAt",
+          "configRevision",
+          "cameras",
+          "dvrs",
+          "outputs",
+          "uploads",
+          "tasks",
+          "settings",
+          "integrations",
+          "preview"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "generatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "configRevision": {
+            "type": "string"
+          },
+          "passwordManaged": {
+            "type": "boolean"
+          },
+          "cameras": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleCamera"
+            }
+          },
+          "dvrs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DvrSummary"
+            }
+          },
+          "outputs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Output"
+            }
+          },
+          "uploads": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UploadJob"
+            }
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Task"
+            }
+          },
+          "activeTaskCount": {
+            "type": "integer"
+          },
+          "exportActiveTaskCount": {
+            "type": "integer"
+          },
+          "uploadActiveTaskCount": {
+            "type": "integer"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/UploadSettings"
+          },
+          "integrations": {
+            "$ref": "#/components/schemas/Integrations"
+          },
+          "preview": {
+            "type": "object",
+            "required": [
+              "transcode"
+            ],
+            "properties": {
+              "transcode": {
+                "type": "boolean",
+                "description": "服务器是否开启 HIKCLIP_PREVIEW_TRANSCODE（默认 false：只提供原码流预览）。"
+              }
+            }
+          }
+        }
+      },
+      "CameraMapping": {
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "deviceId": {
+            "type": "string"
+          },
+          "channel": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "pattern": "^\\d{1,8}$"
+          },
+          "archivePath": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9_-]{1,64}$"
+          }
+        },
+        "additionalProperties": false,
+        "description": "deviceId 与 channel 必须同时提供；未绑定录像机时必须提供 archivePath。id 与 name 全表唯一。"
+      },
+      "ConfigDvr": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "ip",
+          "httpPort",
+          "rtspPort",
+          "username",
+          "hasPassword"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "httpPort": {
+            "type": "integer"
+          },
+          "rtspPort": {
+            "type": "integer"
+          },
+          "username": {
+            "type": "string"
+          },
+          "hasPassword": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigSnapshot": {
+        "type": "object",
+        "required": [
+          "success",
+          "revision",
+          "dvrs",
+          "cameras",
+          "channels",
+          "mediamtx",
+          "preparationOnly",
+          "csrfToken"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "revision": {
+            "type": "string",
+            "description": "配置版本，写操作必须回传；服务重启后变化。"
+          },
+          "dvrs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConfigDvr"
+            }
+          },
+          "cameras": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CameraMapping"
+            }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CameraMapping"
+            },
+            "description": "已保存映射加上自动发现的 MediaMTX 路径。"
+          },
+          "mediamtx": {
+            "type": "object",
+            "required": [
+              "playbackUrl"
+            ],
+            "properties": {
+              "playbackUrl": {
+                "type": "string"
+              }
+            }
+          },
+          "preparationOnly": {
+            "type": "boolean"
+          },
+          "csrfToken": {
+            "type": "string"
+          }
+        }
+      },
+      "DeviceProbe": {
+        "type": "object",
+        "required": [
+          "deviceInfo",
+          "channels"
+        ],
+        "properties": {
+          "deviceInfo": {
+            "type": "object",
+            "required": [
+              "name",
+              "model"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            }
+          },
+          "channels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "name"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "DvrChannel": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "substreamId",
+          "resolution",
+          "codec",
+          "substreamCodec"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "主码流通道号。"
+          },
+          "name": {
+            "type": "string"
+          },
+          "substreamId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "resolution": {
+            "type": "string"
+          },
+          "codec": {
+            "type": "string",
+            "description": "ISAPI videoCodecType 原值（例如 H.264、H.265），可能为空。"
+          },
+          "substreamCodec": {
+            "type": "string"
+          }
+        }
+      },
+      "SdkPreviewPreparation": {
+        "type": "object",
+        "required": [
+          "sessionId",
+          "mediaUrl",
+          "transport",
+          "timingAccuracy",
+          "requestedStartTime",
+          "requestedEndTime",
+          "actualDurationSeconds"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mediaUrl": {
+            "type": "string",
+            "description": "/console/api/dvr-sdk-preview/{sessionId}/media.mp4"
+          },
+          "transport": {
+            "const": "hcnetsdk"
+          },
+          "timingAccuracy": {
+            "const": "unverified-keyframe"
+          },
+          "requestedStartTime": {
+            "type": "string",
+            "pattern": "^\\d{8}T\\d{6}Z$",
+            "description": "海康 compact 墙钟时间。"
+          },
+          "requestedEndTime": {
+            "type": "string",
+            "pattern": "^\\d{8}T\\d{6}Z$"
+          },
+          "actualDurationSeconds": {
+            "type": "number"
+          }
+        }
+      },
+      "ExportRequest": {
+        "type": "object",
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "mediamtx",
+              "hikvision"
+            ],
+            "default": "mediamtx"
+          },
+          "camera": {
+            "type": "string",
+            "description": "source=mediamtx 时必填：摄像头别名（id 或 name）。"
+          },
+          "deviceId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "source=hikvision 时必填。"
+          },
+          "channel": {
+            "type": "string",
+            "pattern": "^\\d{1,8}$",
+            "description": "source=hikvision 时必填。"
+          },
+          "start": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?$",
+            "description": "录像机本地墙钟时间，不带时区。"
+          },
+          "end": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}(?::\\d{2})?$",
+            "description": "必须晚于 start 且不晚于当前时间；SDK 录像机单次最多 1 小时。"
+          },
+          "acceptGaps": {
+            "type": "boolean",
+            "description": "仅 MediaMTX 导出：接受录像缺口。"
+          },
+          "dvrMethod": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "rtspclip",
+              "mp4download"
+            ],
+            "description": "录像机导出方式；auto 下短于 1 小时用 rtspclip，否则 mp4download。"
+          },
+          "matchup": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "对阵名称，用于生成文件名 `<matchup> <camera> <date>.mp4`。"
+          }
+        }
+      },
+      "ExportAccepted": {
+        "type": "object",
+        "required": [
+          "success",
+          "ok",
+          "taskId"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "ok": {
+            "const": true
+          },
+          "taskId": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "queuePosition": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "filename": {
+            "type": "string"
+          },
+          "reused": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": true
+      },
+      "UploadAccount": {
+        "type": "object",
+        "required": [
+          "provider",
+          "state",
+          "available",
+          "credentialsPresent",
+          "errorCode",
+          "attempt"
+        ],
+        "properties": {
+          "provider": {
+            "type": "string",
+            "enum": [
+              "bilibili",
+              "cloud189"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "description": "unavailable / disconnected / waiting_scan / waiting_confirmation / verifying / connected / needs_login / error / expired / cancelled。"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "credentialsPresent": {
+            "type": "boolean"
+          },
+          "errorCode": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "attempt": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "id",
+                  "state",
+                  "createdAt",
+                  "expiresAt",
+                  "qrReady"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "expiresAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "qrReady": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "Cloud189RecoveryResult": {
+        "type": "object",
+        "required": [
+          "success",
+          "verified",
+          "applied",
+          "code",
+          "message"
+        ],
+        "properties": {
+          "success": {
+            "const": true
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "applied": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "CLOUD_RETRY_QUEUED",
+              "CLOUD_RECORD_ARCHIVED",
+              "CLOUD_RECORD_RESTORED",
+              "CLOUD_REMOTE_VERIFIED",
+              "CLOUD_TARGET_MISSING",
+              "CLOUD_FILE_NOT_FOUND",
+              "CLOUD_REMOTE_MISMATCH",
+              "ACCOUNT_CHANGED",
+              "VERIFY_SOURCE_CHANGED",
+              "VERIFY_BUSY",
+              "VERIFY_NOT_ELIGIBLE",
+              "VERIFY_UNAVAILABLE"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "Schedule": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "enabled",
+          "startTime",
+          "endTime",
+          "runAt",
+          "method",
+          "retentionDays"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startTime": {
+            "type": "string",
+            "pattern": "^\\d{1,2}:[0-5]\\d$"
+          },
+          "endTime": {
+            "type": "string",
+            "pattern": "^\\d{1,2}:[0-5]\\d$"
+          },
+          "runAt": {
+            "type": "string",
+            "pattern": "^\\d{1,2}:[0-5]\\d$"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "rtspclip",
+              "mp4download"
+            ]
+          },
+          "retentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          },
+          "lastRun": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "最近一次触发记录（date、status、message 等）。"
+          }
+        },
+        "additionalProperties": true
+      },
+      "ScheduleUpdate": {
+        "type": "object",
+        "required": [],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "channel": {
+            "type": [
+              "string",
+              "integer",
+              "null"
+            ],
+            "pattern": "^\\d{1,8}$"
+          },
+          "startTime": {
+            "type": "string",
+            "pattern": "^\\d{1,2}:[0-5]\\d$",
+            "description": "HH:MM，小时 0–23。"
+          },
+          "endTime": {
+            "type": "string",
+            "pattern": "^\\d{1,2}:[0-5]\\d$"
+          },
+          "runAt": {
+            "type": "string",
+            "pattern": "^\\d{1,2}:[0-5]\\d$"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "rtspclip",
+              "mp4download"
+            ]
+          },
+          "retentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 365
+          }
+        },
+        "description": "只有 name、enabled、channel、startTime、endTime、runAt、method、retentionDays 会被写入，其他字段忽略。"
+      }
+    },
+    "x-hikclip-error-codes": {
+      "BAD_REQUEST": 400,
+      "INVALID_JSON": 400,
+      "SESSION_REQUIRED": 401,
+      "ORIGIN_MISMATCH": 403,
+      "CSRF_FAILED": 403,
+      "SESSION_REAUTH_REQUIRED": 403,
+      "NOT_FOUND": 404,
+      "CONFLICT": 409,
+      "EXPORT_BUSY": 409,
+      "PREVIEW_SUPERSEDED": 409,
+      "OUTPUT_EXISTS": 409,
+      "OUTPUT_BUSY": 409,
+      "OUTPUT_RENAME_PENDING": 409,
+      "MEDIAMTX_GAPS": 409,
+      "PAYLOAD_TOO_LARGE": 413,
+      "MEDIAMTX_EMPTY": 422,
+      "RATE_LIMITED": 429,
+      "INTERNAL": 500,
+      "UPSTREAM_FAILED": 502,
+      "DVR_AUTH_FAILED": 502,
+      "DVR_PROBE_FAILED": 502,
+      "DVR_SNAPSHOT_FAILED": 502,
+      "RECOVERY_BLOCKED": 503,
+      "UNAVAILABLE": 503
+    }
+  }
+}

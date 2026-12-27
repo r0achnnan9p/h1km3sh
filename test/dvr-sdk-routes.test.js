@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { dvrExportFailure } from '../lib/dvr-export-errors.js';
 import { createDvrSdkPreview } from '../lib/dvr-sdk-preview.js';
 import { msToCompact } from '../lib/hik-time.js';
+import { readPreviewConfig, previewCodecForTracks } from '../lib/preview-config.js';
 
 const tick = () => delay(0);
 const query = { format: 'sdk', channel: '101', start: '2026-10-01T04:00:00.000Z', duration: '30', client: 'route-client', generation: '1' };
@@ -162,7 +163,7 @@ for (const kind of ['fmp4', 'live', 'hls']) test(`actual ${kind} route retains p
   const replacement = { id: 'hls-fixture', finished: false, wait: async () => {}, stop: async () => {} };
   Object.assign(f.context, {
     app: { get(_path, ...callbacks) { handler = callbacks.at(-1); } },
-    CHANNEL_PATTERN: /^\d+$/, DVR_HLS_MAX_SECONDS: 120,
+    CHANNEL_PATTERN: /^\d+$/, DVR_HLS_MAX_SECONDS: 120, readPreviewConfig: () => readPreviewConfig({}), previewCodecForTracks, PREVIEW_TRANSCODE_DISABLED_MESSAGE: '服务器未开启兼容转码。',
     preparationGuard() {}, checkDvrPreviewGeneration() {}, mainDvrChannel: value => value,
     readConsoleDvrChannels: async () => [], dvrRtspUrl: () => 'rtsp://fixture.invalid/not-connected',
     consoleDvrPreview() { starts++; return replacement; },
@@ -187,33 +188,6 @@ for (const kind of ['fmp4', 'live', 'hls']) test(`actual ${kind} route retains p
   await tick(); assert.equal(starts, 0, 'new NVR preview must not overlap SDK teardown');
   f.calls[0].finish(); await stopping; await preparing.done; await done;
   assert.equal(starts, 1); assert.equal(f.manager.current, null);
-});
-
-test('SDK waits for actual legacy MJPEG decoder close and RTSP pull settlement', async t => {
-  const f = fixture(t), source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-  let legacy, releasePull;
-  const native = new EventEmitter(); native.stdout = { pipe() {} }; native.stderr = new EventEmitter();
-  native.stdin = new EventEmitter(); native.stdin.end = () => {};
-  native.signals = []; native.kill = signal => { native.signals.push(signal); };
-  Object.assign(f.context, {
-    app: { get(_path, callback) { legacy = callback; } }, CHANNEL_PATTERN: /^\d+$/, HIK_COMPACT_TIME_PATTERN: /^\d{8}T\d{6}Z$/,
-    compactToMs: () => Date.parse('2026-10-01T12:00:00Z'), resolvePreviewTrack: async () => ({ track: '101', fps: 25 }),
-    getChannelFps: async () => 25, ffmpegPath: 'unused', spawn: () => native,
-    console: { log() {}, error() {} }, pullRtspRaw: () => new Promise(resolve => { releasePull = resolve; }),
-  });
-  const begin = source.indexOf("app.get('/api/preview-stream', async (req, res) =>");
-  const end = source.indexOf('// 3. SSE Progress Endpoint', begin);
-  vm.runInContext(source.slice(begin, end), f.context);
-  const res = new Response(); res.setHeader = () => {};
-  await legacy({ query: { ip: '192.0.2.1', user: 'fixture', pass: 'fixture', channel: '101', time: '20261001T120000Z', duration: '10' } }, res);
-  const old = f.context.activePreview;
-  assert.ok(old);
-  const requested = f.start(); await tick();
-  assert.deepEqual(native.signals, ['SIGKILL']); assert.equal(f.calls.length, 0);
-  native.emit('close', 0); await tick();
-  assert.equal(f.calls.length, 0, 'decoder close alone must not release RTSP pull');
-  releasePull(); await old.stop('again'); await tick();
-  assert.equal(f.calls.length, 1); f.calls[0].finish(); await requested.done;
 });
 
 test('SDK retains a pending HLS manager barrier after activePreview was already cleared', async t => {
