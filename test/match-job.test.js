@@ -4,8 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { prepareMatchJob } from '../lib/match-job.js';
-import { createMediaJobStore, mediaJobPage } from '../lib/media-job-store.js';
-import { signDownload, verifyDownload } from '../lib/mcp-security.js';
+import { createMediaJobStore } from '../lib/media-job-store.js';
 
 test('指定 D2 只出一份，指定 D1/D2 才出两份；本地镜头先交付，不自动上传', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'match-job-')), previous = process.env.HIKVISION_ARTIFACT_DIR;
@@ -59,15 +58,6 @@ test('只复用起止、镜头、模式和大小都匹配的已落盘文件', ()
     assert.equal(store.findFile(file, root), null);
     assert.equal(store.findByRange(file, root), null);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
-});
-
-test('自动结果页签名绑定任务，查询格式不扩大访问范围，页面自动查询不需要聊天催促', () => {
-  const token = 'test-secret'.repeat(4), pathname = '/media-jobs/12345678-1234-1234-1234-123456789abc';
-  const signed = signDownload(pathname, { token });
-  assert.equal(verifyDownload(`${signed}&format=json`, { token }), true);
-  assert.equal(verifyDownload(signed.replace('123456789abc', '123456789abd'), { token }), false);
-  assert.ok(mediaJobPage().includes('<progress id="track" max="100"'));
-  assert.ok(!mediaJobPage().includes('<img'));
 });
 
 test('DVR 限速时可切换全速回放，本地覆盖仍优先且非法方式拒绝', async () => {

@@ -8,7 +8,8 @@ import express from 'express';
 import { ffmpegPath } from '../lib/ffmpeg-paths.js';
 import { outputId, listOutputLibrary } from '../lib/output-library.js';
 import { createOutputThumbnails, extractOutputThumbnail, mountOutputThumbnails } from '../lib/output-thumbnails.js';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 const jpeg = Buffer.from([255, 216, 255, 217]);
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'output-still-'));
@@ -71,7 +72,7 @@ test('public gateway requires console session for thumbnails including cached re
   const { root, add } = fixture(t); const id = add('one.mp4'); const app = express(); let calls = 0;
   mountOutputThumbnails(app, { root, generate: async () => { calls++; return jpeg; } });
   const origin = 'https://thumbnails.example', password = 'test-only-thumbnail-password';
-  const server = createPublicGateway(app, { token: 'test-only-thumbnail-token-123456789', baseUrl: origin,
+  const server = createConsoleGateway(app, { secret: 'test-only-thumbnail-token-123456789', baseUrl: origin,
     statusPasswordHash: createStatusPasswordHash(password), getStatus: () => ({ tasks: [] }) }).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve)); t.after(() => new Promise(resolve => server.close(resolve)));
   const base = `http://127.0.0.1:${server.address().port}`, url = `${base}/console/api/outputs/${id}/thumbnail`;

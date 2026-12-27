@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 import { createDvrSdkPreview } from '../lib/dvr-sdk-preview.js';
 
 const token = 'test-only-sdk-gateway-token-abcdefghijklmnopqrstuvwxyz';
@@ -32,7 +33,7 @@ for (const prefix of ['', '/h1km3sh']) test(`SDK private media and stop retain a
   app.all('/console/api/dvr-sdk-preview/:sessionId/recording.ps', (_req, res) => res.send('must-stay-private'));
   app.get('/api/devices', (_req, res) => res.json({ password: 'must-stay-private' }));
   const publicApp = express();
-  publicApp.use(prefix || '/', createPublicGateway(app, { token, baseUrl: origin + prefix,
+  publicApp.use(prefix || '/', createConsoleGateway(app, { secret: token, baseUrl: origin + prefix,
     statusPasswordHash: createStatusPasswordHash('sdk-gateway-password') }));
   const server = publicApp.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(async () => { await manager.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(root, { recursive: true, force: true }); });

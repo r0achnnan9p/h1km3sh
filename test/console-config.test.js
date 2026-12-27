@@ -12,8 +12,10 @@ process.env.HIKVISION_DATA_DIR = temp;
 process.env.HIKVISION_ARCHIVE_DIR = path.join(temp, 'archive');
 process.env.HIKVISION_MEDIAMTX_API_URL = '';
 process.env.HIKVISION_MEDIAMTX_PLAYBACK_URL = 'http://127.0.0.1:0';
-const { mountConsoleConfig, readPlaybackUrl, consoleConfigJsonError } = await import('../lib/console-config.js');
-const { createPublicGateway, createStatusPasswordHash } = await import('../lib/mcp-security.js');
+const { mountConsoleConfig, readPlaybackUrl } = await import('../lib/console-config.js');
+const { errorHandler: consoleConfigJsonError } = await import('../lib/api-errors.js');
+const { createConsoleGateway } = await import('../lib/console-gateway.js');
+const { createStatusPasswordHash } = await import('../lib/gateway-security.js');
 const { getAllDevices } = await import('../lib/device-store.js');
 const { probeDevice, snapshotDevice } = await import('../lib/device-probe.js');
 
@@ -21,7 +23,7 @@ test('owner configuration: auth, CSRF, revisions, preparation, two DVRs, redacti
   const app = express(); app.use(express.json()); app.use(consoleConfigJsonError); let busy = false, probes = 0, changed = '', probeFailure = false, snapshots = 0, holdProbe;
   mountConsoleConfig(app, { isBusy: () => busy, testDevice: async () => { probes++; if (holdProbe) await holdProbe; if (probeFailure) throw Object.assign(new Error('SECRET upstream'), { code: 'DVR_AUTH_FAILED' }); return { deviceInfo: { model: 'Mock' }, channels: [{ id: '101' }] }; }, snapshotDevice: async (device, channel) => { snapshots++; assert.equal(device.password, 'SECRET_A_ROTATED'); assert.equal(channel, '101'); return 'data:image/jpeg;base64,/9j/2Q=='; }, onPlaybackChange: value => { changed = value; } });
   const token = 'configuration-test-mcp-token-at-least-32-characters', origin = 'https://owner.example';
-  const gateway = createPublicGateway(app, { token, baseUrl: `${origin}/isolated`, statusPasswordHash: createStatusPasswordHash('test-password-123') });
+  const gateway = createConsoleGateway(app, { secret: token, baseUrl: `${origin}/isolated`, statusPasswordHash: createStatusPasswordHash('test-password-123') });
   const server = gateway.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   const base = `http://127.0.0.1:${server.address().port}`;
   let cookie, config;

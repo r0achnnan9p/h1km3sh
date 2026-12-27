@@ -2,8 +2,12 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { listenerConfig } from '../lib/listener-config.js';
 
-test('legacy listener defaults remain compatible', () => {
-  assert.deepEqual(listenerConfig({}), { host: '0.0.0.0', port: 30001, attempts: 20, schedulerEnabled: true });
+test('30001 binds loopback by default', () => {
+  assert.deepEqual(listenerConfig({}), { host: '127.0.0.1', port: 30001, attempts: 20, schedulerEnabled: true });
+  assert.equal(listenerConfig({ HIKCLIP_BIND: '' }).host, '127.0.0.1');
+});
+test('HIKCLIP_BIND may still opt into 0.0.0.0', () => {
+  assert.equal(listenerConfig({ HIKCLIP_BIND: '0.0.0.0' }).host, '0.0.0.0');
 });
 test('production and native preparation fail closed on occupied ports', () => {
   assert.equal(listenerConfig({ NODE_ENV: 'production' }).attempts, 0);

@@ -101,12 +101,50 @@ test('range limits and calendar validation reject before any network/process wor
   }
 });
 
-test('preview transcodes bounded 720p H264; rejects final duration mismatch', async t => {
+test('preview copies source video by default; only preview && transcode uses bounded 720p libx264', async t => {
   const { outputFile } = await fixture(t);
+  const encoders = /^(libx26[45]|libvpx.*|libaom-av1|h264_.+|hevc_.+)$/;
   const fake = fakeSpawn(happyHandler());
   await adapter({ spawn: fake.spawn }).sdkDownloadMp4({ ...options, outputFile, preview: true });
+  let args = fake.calls.find(c => c.binary === 'mpeg').args;
+  assert.equal(args[args.indexOf('-c:v') + 1], 'copy');
+  assert.ok(!args.includes('-vf')); assert.ok(!args.some(a => encoders.test(a))); assert.ok(!args.includes('-tag:v'));
+  await fs.rm(outputFile);
+  const transcoded = fakeSpawn(happyHandler());
+  await adapter({ spawn: transcoded.spawn }).sdkDownloadMp4({ ...options, outputFile, preview: true, transcode: true });
+  args = transcoded.calls.find(c => c.binary === 'mpeg').args;
+  assert.ok(args.includes('libx264')); assert.ok(args.some(a => a.includes('min(720,ih)'))); assert.ok(!args.includes('-tag:v'));
+  await fs.rm(outputFile);
+  // transcode has no effect on exports.
+  const exported = fakeSpawn(happyHandler());
+  await adapter({ spawn: exported.spawn }).sdkDownloadMp4({ ...options, outputFile, transcode: true });
+  args = exported.calls.find(c => c.binary === 'mpeg').args;
+  assert.equal(args[args.indexOf('-c:v') + 1], 'copy'); assert.ok(!args.includes('libx264')); assert.ok(!args.includes('-tag:v'));
+});
+
+test('HEVC preview is copied with hvc1 tag and verified as HEVC; HEVC export and other copy codecs are rejected', async t => {
+  const { outputFile, dir } = await fixture(t);
+  const hevc = JSON.stringify({ streams: [{ codec_type: 'video', codec_name: 'hevc', duration: '10' }], format: { duration: '10' } });
+  const withProbe = (rawProbe, finalProbe = rawProbe) => { const handler = happyHandler(); return fakeSpawn(async (call, index) => {
+    if (index === 1) finish(call, rawProbe); else if (index === 3) finish(call, finalProbe); else await handler(call, index); }); };
+  const fake = withProbe(hevc);
+  await adapter({ spawn: fake.spawn }).sdkDownloadMp4({ ...options, outputFile, preview: true });
   const args = fake.calls.find(c => c.binary === 'mpeg').args;
-  assert.ok(args.includes('libx264')); assert.ok(args.some(a => a.includes('min(720,ih)')));
+  assert.equal(args[args.indexOf('-c:v') + 1], 'copy');
+  assert.equal(args[args.indexOf('-tag:v') + 1], 'hvc1');
+  await fs.rm(outputFile);
+  // Copy mode must keep the source codec end to end.
+  await assert.rejects(adapter({ spawn: withProbe(hevc, probeResult(10)).spawn }).sdkDownloadMp4({ ...options, outputFile, preview: true }), { code: 'DVR_SDK_VERIFY_FAILED' });
+  // Transcoding HEVC yields H264 without the hvc1 tag.
+  const transcoded = withProbe(hevc, probeResult(10));
+  await adapter({ spawn: transcoded.spawn }).sdkDownloadMp4({ ...options, outputFile, preview: true, transcode: true });
+  const transcodeArgs = transcoded.calls.find(c => c.binary === 'mpeg').args;
+  assert.ok(transcodeArgs.includes('libx264')); assert.ok(!transcodeArgs.includes('-tag:v'));
+  await fs.rm(outputFile);
+  await assert.rejects(adapter({ spawn: withProbe(hevc).spawn }).sdkDownloadMp4({ ...options, outputFile }), { code: 'DVR_SDK_VERIFY_FAILED' });
+  const mjpeg = JSON.stringify({ streams: [{ codec_type: 'video', codec_name: 'mjpeg', duration: '10' }], format: { duration: '10' } });
+  await assert.rejects(adapter({ spawn: withProbe(mjpeg).spawn }).sdkDownloadMp4({ ...options, outputFile, preview: true }), { code: 'DVR_SDK_VERIFY_FAILED' });
+  assert.deepEqual(await fs.readdir(dir), []);
 });
 
 test('bad worker/media response is sanitized and incomplete output/private raw removed', async t => {
@@ -259,19 +297,28 @@ test('real installed media tools verify H264 and AAC after copy and preview tran
     '-f', 'lavfi', '-i', 'sine=frequency=400:sample_rate=44100', '-t', '3', '-c:v', 'libx264',
     '-pix_fmt', 'yuv420p', '-c:a', 'mp2', '-f', 'mpegts', sourceFile], { stdio: 'ignore', timeout: 10_000 });
   if (generated.status !== 0) return t.skip('Synthetic media encoder not available');
-  for (const preview of [false, true]) {
+  const hevcFile = path.join(dir, 'synthetic-hevc.ps');
+  const hevcGenerated = spawnSync(ffmpegPath, ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10',
+    '-f', 'lavfi', '-i', 'sine=frequency=400:sample_rate=44100', '-t', '3', '-c:v', 'libx265', '-x265-params', 'log-level=error',
+    '-pix_fmt', 'yuv420p', '-c:a', 'mp2', '-f', 'mpegts', hevcFile], { stdio: 'ignore', timeout: 20_000 });
+  const cases = [[sourceFile, false, false, 'h264'], [sourceFile, true, false, 'h264'], [sourceFile, true, true, 'h264']];
+  if (hevcGenerated.status === 0) cases.push([hevcFile, true, false, 'hevc', 'hvc1'], [hevcFile, true, true, 'h264']);
+  else t.diagnostic('libx265 unavailable: HEVC copy case skipped');
+  for (const [input, preview, transcode, expectedCodec, expectedTag] of cases) {
     const fake = fakeSpawn(async call => {
-      const p = JSON.parse(call.input); await fs.copyFile(sourceFile, p.output);
+      const p = JSON.parse(call.input); await fs.copyFile(input, p.output);
       finish(call, JSON.stringify({ ok: true, bytes: (await fs.stat(p.output)).size, sdkChannel: 33, requestedStart: p.start, requestedEnd: p.end }));
     });
     const sdk = adapter({ ffmpeg: ffmpegPath, ffprobe: ffprobePath, spawn: (binary, args, opts) => binary === 'python3' ? fake.spawn(binary, args, opts) : nativeSpawn(binary, args, opts) });
-    const outputFile = path.join(dir, `final-${preview}.mp4`);
-    const result = await sdk.sdkDownloadMp4({ ...options, endTime: '20261001T123003Z', preview, outputFile });
+    const outputFile = path.join(dir, `final-${path.basename(input)}-${preview}-${transcode}.mp4`);
+    const result = await sdk.sdkDownloadMp4({ ...options, endTime: '20261001T123003Z', preview, transcode, outputFile });
     assert.ok(Math.abs(result.actualDurationSeconds - 3) < 0.1);
-    const inspected = spawnSync(ffprobePath, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name', '-of', 'json', outputFile], { encoding: 'utf8', timeout: 5000 });
+    const inspected = spawnSync(ffprobePath, ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name,codec_tag_string', '-of', 'json', outputFile], { encoding: 'utf8', timeout: 5000 });
     assert.equal(inspected.status, 0);
     const tracks = JSON.parse(inspected.stdout).streams;
-    assert.equal(tracks.find(s => s.codec_type === 'video').codec_name, 'h264');
+    const video = tracks.find(s => s.codec_type === 'video');
+    assert.equal(video.codec_name, expectedCodec);
+    if (expectedTag) assert.equal(video.codec_tag_string, expectedTag);
     assert.equal(tracks.find(s => s.codec_type === 'audio').codec_name, 'aac');
   }
 });

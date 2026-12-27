@@ -4,7 +4,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { matchFilename, createUploadQueue } from '../lib/match-workflow.js';
-import { createToolHandlers, TOOL_DEFINITIONS } from '../lib/mcp-server.js';
 
 test('中文对阵补齐摄像头日期，拒绝目录注入及无效日期', () => {
   assert.equal(matchFilename('天行者 vs 九块九', 'D2', '2026-09-27'), '天行者 vs 九块九 D2 2026-09-27.mp4');
@@ -33,18 +32,6 @@ test('投稿先准备草稿，明确授权后排队，重复提交不再发布�
     assert.throws(() => queue.prepare({ ...args, tags: ['足球,别的'] }));
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
-
-test('MCP 默认足球分区与标签，投稿写工具声明外部动作', async () => {
-  const requests = [];
-  const handlers = createToolHandlers({ request: async (...args) => { requests.push(args); return { success: true }; } });
-  await handlers.prepare_bilibili_upload({ filename: '天行者 vs 九块九 D2 2026-09-27.mp4', onlySelf: false });
-  assert.equal(requests[0][1].body.tid, 249);
-  assert.deepEqual(requests[0][1].body.tags, ['足球']);
-  assert.equal(requests[0][1].body.onlySelf, true);
-  assert.equal(requests[0][1].body.title, '天行者 vs 九块九 D2 2026-09-27');
-  assert.ok(TOOL_DEFINITIONS.some(t => t.name === 'submit_bilibili_upload'));
-});
-
 
 test('upload telemetry survives the private queue to dashboard without source-size estimates or private output', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'match-progress-'));

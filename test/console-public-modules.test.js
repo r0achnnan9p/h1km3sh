@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 
 const publicRoot=fileURLToPath(new URL('../public/',import.meta.url));
 function moduleGraph(entry, seen=new Set()) {
@@ -18,9 +19,10 @@ function moduleGraph(entry, seen=new Set()) {
   return seen;
 }
 test('public login page can load the complete actual console ES module graph without a session',async()=>{
-  const app=express();app.use(express.static(publicRoot));
+  // The gateway serves PWA assets itself; coreApp has no static directory.
+  const app=express();
   app.get('/console/api/bootstrap',(_req,res)=>res.json({private:true}));
-  const server=createPublicGateway(app,{token:'synthetic-public-module-test-token-123456789',baseUrl:'https://hik.example.com/h1km3sh',statusPasswordHash:createStatusPasswordHash('synthetic-only-password'),getStatus:()=>({tasks:[]})}).listen(0,'127.0.0.1');
+  const server=createConsoleGateway(app,{secret:'synthetic-public-module-test-token-123456789',baseUrl:'https://hik.example.com/h1km3sh',statusPasswordHash:createStatusPasswordHash('synthetic-only-password'),getStatus:()=>({tasks:[]})}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   const base=`http://127.0.0.1:${server.address().port}`;
   try {

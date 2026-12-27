@@ -6,8 +6,9 @@ import path from 'node:path';
 import express from 'express';
 import { createUploadAccountManager, mountUploadAccounts, UPLOAD_ACCOUNT_TTL_MS } from '../lib/upload-accounts.js';
 import { fetchCloud189Qr, validateCloud189QrUrl, validateCredentials, validateQrPng, launchUploadAccountAdapter } from '../lib/upload-account-adapter.js';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
-import { consoleConfigJsonError } from '../lib/console-config.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
+import { errorHandler as consoleConfigJsonError } from '../lib/api-errors.js';
 
 const OWNER = { sessionId: 'a'.repeat(64), csrfToken: 'csrf', isSessionActive: () => true };
 const OTHER = { ...OWNER, sessionId: 'b'.repeat(64) };
@@ -154,7 +155,7 @@ test('gateway applies owner, Origin, CSRF, endpoint allowlist and session logout
   const { manager } = fixture(t);
   const app = express(); app.use(express.json({ limit: '2kb' })); app.use(consoleConfigJsonError); mountUploadAccounts(app, { manager });
   const origin = 'https://owner.example';
-  const gateway = createPublicGateway(app, { token: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password'), onSessionEnd: id => manager.cancelSession(id) });
+  const gateway = createConsoleGateway(app, { secret: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password'), onSessionEnd: id => manager.cancelSession(id) });
   const server = gateway.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`, endpoint = '/console/api/upload-accounts';
@@ -214,7 +215,7 @@ test('same-second v3 logins isolate attempts; legacy v2 console still works but 
   const origin = 'https://owner.example', token = 'test-token-abcdefghijklmnopqrstuvwxyz', hash = createStatusPasswordHash('test-password');
   const issuedAt = 1_800_000_000_000;
   t.mock.method(Date, 'now', () => issuedAt);
-  const server = createPublicGateway(app, { token, baseUrl: origin, statusPasswordHash: hash }).listen(0, '127.0.0.1');
+  const server = createConsoleGateway(app, { secret: token, baseUrl: origin, statusPasswordHash: hash }).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve)); t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`, endpoint = '/console/api/upload-accounts';
   const login = async () => (await fetch(base + '/status/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ password: 'test-password' }) })).headers.get('set-cookie').split(';')[0];
@@ -247,7 +248,7 @@ test('slow admitted account, settings and cover writes cannot commit after logou
   const app = express(); app.use((req, res, next) => { if (admitted && ['POST', 'PUT'].includes(req.method)) admitted(); next(); });
   app.use(express.json()); mountUploadAccounts(app, { manager }); mountUploadSettings(app, { store: settings, integrations: () => ({}) }); mountUploadCover(app, { store: cover });
   const origin = 'https://owner.example';
-  const server = createPublicGateway(app, { token: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password'), onSessionEnd: id => manager.cancelSession(id) }).listen(0, '127.0.0.1');
+  const server = createConsoleGateway(app, { secret: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password'), onSessionEnd: id => manager.cancelSession(id) }).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve)); t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
   for (const [route, method, type, body] of [
