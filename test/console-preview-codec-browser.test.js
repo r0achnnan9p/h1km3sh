@@ -203,10 +203,10 @@ test('fixture：HEVC 声称可解码但所有候选格式都失败时，调用 d
   // iPhone UA → prefersStandardMp4；转码关闭时直播候选只有 hls。
   const { b, fixture } = await openFixture(t, { decodes: true, userAgent: IPHONE_UA, streamBody: Buffer.from('not a playable stream\n') });
   await chooseDvr(b, DVR_ID);
-  await waitFor(b, `document.getElementById('playback-notice').textContent.includes('无法解码')`, '全部格式失败提示', 30_000);
+  await waitFor(b, `document.getElementById('playback-notice').textContent.includes('预览失败')`, '全部格式失败提示', 30_000);
   await sleep(500);
   const notice = await noticeState(b);
-  assert.equal(notice.text, HEVC_NOTICE); assert.ok(notice.error && notice.visible);
+  assert.match(notice.text, /^预览失败，请检查设备连接和网络/, '无法确认是解码错误时不归咎于编码'); assert.ok(notice.error && notice.visible);
   assert.equal(notice.videoSrc, null, '失败后释放视频源');
   const live = fixture.requests.filter(request => request.path.endsWith('/live'));
   assert.deepEqual(live.map(request => request.query.format), ['hls'], '转码关闭时不尝试 compat');

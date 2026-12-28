@@ -1181,13 +1181,21 @@ function blockUndecodableDvrPreview(live) {
   setPlaybackNotice(undecodablePreviewNotice(codec), true);
   return true;
 }
+// Only MEDIA_ERR_DECODE proves the browser cannot decode the stream. Network
+// errors, timeouts and MEDIA_ERR_SRC_NOT_SUPPORTED (also raised for HTTP error
+// responses) do not, so they keep a retryable connection message.
+function sourceStreamFailureNotice(codec, errorCode) {
+  if (errorCode === 3) return undecodablePreviewNotice(codec);
+  return `预览失败，请检查设备连接和网络后重新选择时间。若反复失败，可能是当前浏览器不支持该编码（${videoCodecLabel(codec)}），可改用 MediaMTX 回放或直接导出成片。`;
+}
 // Every source-stream candidate failed: release the server preview, drop the
-// progressive stream and tell the user which codec the browser rejected.
+// progressive stream and report what is actually known about the failure.
 function failSourceStreamPreview() {
+  const errorCode = $('replay-player').error?.code;
   stopHlsPreview();
   const video = $('replay-player'); video.pause(); video.removeAttribute('src'); video.load();
   state.previewFailed = true; state.playbackAutoplay = false; state.undecodablePreview = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
-  setPlaybackNotice(undecodablePreviewNotice(dvrPreviewCodec(selectedDvrChannelInfo(), state.previewMode === 'live')), true);
+  setPlaybackNotice(sourceStreamFailureNotice(dvrPreviewCodec(selectedDvrChannelInfo(), state.previewMode === 'live'), errorCode), true);
 }
 function loadPlaybackFormat(requestId, start, duration) {
   if (requestId !== state.playRequestId) return;

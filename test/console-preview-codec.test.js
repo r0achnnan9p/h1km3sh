@@ -107,7 +107,7 @@ test('when every source-stream format fails, the HLS preview is stopped and the 
   assert.equal(new URL(h.video.src, 'http://test').searchParams.get('format'), 'fmp4');
   assert.equal(h.fetches.length, 1, 'switching away from HLS stops its session');
   assert.equal(h.fetches[0].url, '/console/api/dvr-preview/stop');
-  h.video.currentSrc = h.video.src; h.context.handlePlaybackError();
+  h.video.currentSrc = h.video.src; h.video.error = { code: 3 }; h.context.handlePlaybackError();
   assert.equal(h.video.src, '', 'progressive stream is dropped');
   assert.equal(h.state.previewFailed, true);
   assert.deepEqual(h.notices.at(-1), ['当前浏览器无法解码该录像（H.265 / HEVC），请改用 MediaMTX 回放或直接导出成片。', true]);
@@ -116,8 +116,23 @@ test('when every source-stream format fails, the HLS preview is stopped and the 
 test('a failing live HLS source stream calls the stop endpoint before showing the notice', () => {
   const h = harness({ safari: true, codec: 'H.264' }); h.context.startDvrLive();
   assert.match(h.video.src, /\/live\?.*format=hls/);
-  h.video.currentSrc = h.video.src; h.context.handlePlaybackError();
+  h.video.currentSrc = h.video.src; h.video.error = { code: 3 }; h.context.handlePlaybackError();
   assert.equal(h.fetches.length, 1); assert.equal(h.fetches[0].url, '/console/api/dvr-preview/stop');
   assert.equal(h.video.src, '');
   assert.deepEqual(h.notices.at(-1), ['当前浏览器无法解码该录像（H.264），请改用 MediaMTX 回放或直接导出成片。', true]);
+});
+
+test('network errors, timeouts and unsupported-source errors are not reported as a codec failure', () => {
+  // null = HLS first-segment timeout (no MediaError); 2 = network; 4 = also raised for HTTP errors
+  for (const error of [null, { code: 2 }, { code: 4 }]) {
+    const h = harness({ safari: true, codec: 'H.264' }); h.context.startDvrLive();
+    h.video.currentSrc = h.video.src; h.video.error = error; h.context.handlePlaybackError();
+    const [message, isError] = h.notices.at(-1);
+    assert.match(message, /^预览失败，请检查设备连接和网络/, JSON.stringify(error));
+    assert.equal(isError, true);
+    assert.equal(h.fetches[0].url, '/console/api/dvr-preview/stop', 'preview is still released');
+    assert.equal(h.video.src, '');
+    h.context.startDvrLive();
+    assert.match(h.video.src, /format=hls/, 'retry issues a new preview request');
+  }
 });

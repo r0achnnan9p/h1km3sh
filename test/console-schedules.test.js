@@ -14,7 +14,7 @@ import { createStatusPasswordHash } from '../lib/gateway-security.js';
 // 这样测试里的 scheduler 用默认 getSchedules 读取的就是服务写入的同一份 schedules.json。
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'console-schedules-'));
 process.env.HIKVISION_DATA_DIR = path.join(temp, 'data');
-const { validateScheduleFields } = await import('../lib/console-schedules.js');
+const { validateScheduleFields, mountConsoleSchedules } = await import('../lib/console-schedules.js');
 const { createScheduler } = await import('../lib/scheduler.js');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -158,4 +158,18 @@ test('真实服务：/console/api/schedules GET/PUT 往返、CSRF 校验，sched
     await server?.stop();
     fs.rmSync(temp, { recursive: true, force: true });
   }
+});
+
+test('partial time updates are validated against the stored record and leave it unchanged', () => {
+  const record = { id: 'a', startTime: '20:00', endTime: '22:30', runAt: '23:00', enabled: true };
+  const writes = []; let put;
+  mountConsoleSchedules({ get() {}, put: (path, handler) => { put = handler; } },
+    { list: () => [record], update: (id, body) => { writes.push(body); return { ...record, ...body }; } });
+  const call = body => put({ params: { id: 'a' }, body }, { set() {}, json() {} });
+  for (const body of [{ startTime: '23:15' }, { endTime: '19:00' }, { endTime: '23:30' }, { runAt: '22:00' }]) {
+    assert.throws(() => call(body), { status: 400 }, JSON.stringify(body));
+  }
+  assert.equal(writes.length, 0);
+  call({ startTime: '21:00' }); call({ enabled: false });
+  assert.equal(writes.length, 2);
 });
