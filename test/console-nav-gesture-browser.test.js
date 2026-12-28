@@ -8,7 +8,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createConsoleFixture } from '../scripts/console-fixture.js';
-import { mediaJobPage } from '../lib/media-job-page.js';
 import express from 'express';
 
 const candidates = [process.env.CHROME_PATH, 'C:/Program Files/Google/Chrome/Application/chrome.exe', 'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
@@ -924,63 +923,6 @@ test('status-fade clearance moves four headings but never moves the shell or bot
 });
 
 
-test('signed results pause in the background and retain the focused file when its signature rotates', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {
-  const resources = createResources();
-  t.after(() => resources.closeAll());
-  const app = express();
-  let requests = 0;
-  app.get('/result', (req, res) => {
-    if (req.query.format !== 'json') return res.type('html').send(mediaJobPage());
-    assert.equal(req.query.signature, 'test');
-    requests++;
-    if (requests === 1) return res.sendStatus(503);
-    res.json({
-      status: requests === 3 ? 'completed' : 'converting',
-      files: [{ filename: '镜头.mp4', artifactUrl: '/artifact.mp4?signature=' + requests }],
-    });
-  });
-  const server = await new Promise((resolve, reject) => {
-    const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
-    instance.once('error', reject);
-  });
-  resources.add('result server', () => new Promise(resolve => {
-    server.close(resolve);
-    server.closeAllConnections();
-  }));
-  const browser = await launch(resources);
-  await browser.send('Page.enable');
-  await browser.send('Page.addScriptToEvaluateOnNewDocument', { source: `
-    window.testHidden = false;
-    Object.defineProperty(document, 'hidden', { get: () => window.testHidden });
-    window.setHidden = hidden => {
-      window.testHidden = hidden;
-      document.dispatchEvent(new Event('visibilitychange'));
-    };
-  ` });
-  await browser.send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/result?signature=test' });
-  async function waitForState(expected) {
-    for (let i = 0; i < 100; i++) {
-      if (await browser.evaluate("document.querySelector('#state')?.textContent") === expected) return;
-      await sleep(100);
-    }
-    assert.fail('result page did not reach ' + expected);
-  }
-
-  await waitForState('暂时无法更新');
-  await browser.evaluate('setHidden(true)');
-  await sleep(5100);
-  assert.equal(requests, 1, 'retry timer must stop while hidden');
-  await browser.evaluate('setHidden(false)');
-  await waitForState('正在封装');
-  await browser.evaluate("window.fileLink = document.querySelector('.file-link'); fileLink.focus()");
-  await waitForState('已完成');
-  assert.equal(await browser.evaluate("document.activeElement === fileLink && fileLink.href.endsWith('signature=3')"), true);
-  assert.equal(await browser.evaluate("document.querySelector('#track').value"), 100);
-  await browser.evaluate('setHidden(true);setHidden(false)');
-  await sleep(100);
-  assert.equal(requests, 3, 'terminal results must not restart polling');
-});
-
 test('iPhone 14 Pro Max replay keeps the export cue, safe landscape chrome and a reachable date sheet', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {
   const b = await setup(t);
   await b.send('Emulation.setDeviceMetricsOverride', { width: 430, height: 932, deviceScaleFactor: 1, mobile: true });
@@ -1358,3 +1300,69 @@ test('无录像日保留可点的回到直播，直播失败且没有帧时不�
     assert.notEqual(failed.live.display, 'none');
   }
 });
+
+test('320x568 replay export button stays reachable across 100%/150% Dynamic Type and reduced motion', { skip: needChrome, timeout: CASE_TIMEOUT }, async t => {
+  const res = createResources(); t.after(() => res.closeAll());
+  const server = await startFixture(res), b = await launch(res);
+  await b.send('Page.enable'); await b.send('Runtime.enable');
+  await b.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 568, deviceScaleFactor: 2, mobile: true });
+
+  const checkExportReachable = async label => {
+    const result = await b.evaluate(`(() => {
+      const view = document.getElementById('view-replay');
+      const editor = view.querySelector('.replay-editor');
+      const btn = document.getElementById('export-range');
+      btn.scrollIntoView({ block: 'center' });
+      const vr = view.getBoundingClientRect();
+      const er = editor.getBoundingClientRect();
+      const br = btn.getBoundingClientRect();
+      const hit = document.elementFromPoint(br.x + br.width / 2, br.y + br.height / 2);
+      return {
+        hasReveal: view.classList.contains('editor-reveal'),
+        editorOverflowY: getComputedStyle(editor).overflowY,
+        editorClientH: editor.clientHeight,
+        editorScrollH: editor.scrollHeight,
+        viewScrollTop: view.scrollTop,
+        viewBottom: Math.round(vr.bottom * 100) / 100,
+        editorBottom: Math.round(er.bottom * 100) / 100,
+        btnTop: Math.round(br.top * 100) / 100,
+        btnBottom: Math.round(br.bottom * 100) / 100,
+        btnH: Math.round(br.height * 100) / 100,
+        hitSelf: btn.contains(hit),
+      };
+    })()`);
+    assert.equal(result.hasReveal, false, `${label}: .editor-reveal must not stay stuck ${JSON.stringify(result)}`);
+    assert.notEqual(result.editorOverflowY, 'clip', `${label}: .replay-editor must not remain clipped ${JSON.stringify(result)}`);
+    assert.ok(result.btnH >= 44, `${label}: export button height must stay >= 44px ${JSON.stringify(result)}`);
+    assert.ok(result.btnTop >= 0 && result.btnBottom <= result.viewBottom + 1, `${label}: export button must be visible inside #view-replay ${JSON.stringify(result)}`);
+    assert.equal(result.hitSelf, true, `${label}: export button center must be hit-testable ${JSON.stringify(result)}`);
+  };
+
+  for (const motion of ['no-preference', 'reduce']) {
+    for (const rootPx of ['16px', '24px']) {
+      await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] });
+      await b.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?fixture=normal#replay` });
+      for (let i = 0; i < 80 && !await b.evaluate(`document.getElementById('view-replay')?.dataset.editor === 'ready'`); i++) await sleep(50);
+      await b.evaluate(`document.documentElement.style.fontSize = '${rootPx}'`);
+      await sleep(750);
+      await checkExportReachable(`initial ${motion} ${rootPx}`);
+
+      // Switch to Settings and back to Replay, confirming the button remains reachable.
+      await b.evaluate(`document.querySelector('.mobile-nav button[data-view="settings"]').click()`);
+      await sleep(150);
+      await b.evaluate(`document.querySelector('.mobile-nav button[data-view="replay"]').click()`);
+      await sleep(450);
+      await checkExportReachable(`after-switch ${motion} ${rootPx}`);
+    }
+  }
+
+  // Toggle reduced motion while the reveal animation is in flight.
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await b.send('Page.navigate', { url: `http://127.0.0.1:${server.address().port}/?fixture=normal#replay` });
+  for (let i = 0; i < 80 && !await b.evaluate(`document.getElementById('view-replay')?.dataset.editor === 'ready'`); i++) await sleep(50);
+  await b.evaluate(`document.documentElement.style.fontSize = '24px'`);
+  await b.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  await sleep(120);
+  await checkExportReachable('mid-flight-reduced-motion 24px');
+});
+

@@ -1,10 +1,13 @@
 # 替换 UUID 与域名后另存为 cloudflared.yml；Tunnel 凭据放 .secrets/tunnel.json。
+# 只放行 30002 控制台网关的对外面：控制台首页 /、PWA 静态资源与字体、/status/login|logout、
+# /api/status/overview 与 /console/api/ 下已登记的路径。这里的路径清单按 lib/console-routes.js
+# 手工展开，只是纵深防御；方法、会话与 CSRF 要求以该文件和 docs/api/console-api.openapi.json 为准，
+# 网关对未登记路由一律返回 404。增删 Console_API 路由时同步这里。
+# 30001 只供本机探活（/api/runtime-health），绝不经 Tunnel 转发。
 tunnel: 00000000-0000-0000-0000-000000000000
 credentials-file: /etc/cloudflared/tunnel.json
 ingress:
-  - hostname: hik-mcp.example.com
-    path: ^/(|mcp|media-jobs/[a-f0-9-]{36}|artifacts/.*|downloads/.*|\.well-known/oauth-protected-resource(/mcp)?|\.well-known/oauth-authorization-server|oauth/(register|authorize|token)|status/(login|logout)|api/status/overview|console(\.js|\.css)|(touch-controls|playback-coverage|task-presentation|output-player|ui-primitives|output-download|press-repeat|replay-controls|upload-accounts|debug-mark|mediamtx-reader|mediamtx-live-player|precision-timeline)\.js|touch-controls\.css|console-icon-v2(-192|-512)?\.(svg|png)|apple-touch-icon-v2\.png|site-v2\.webmanifest|console/api/(config|cameras|mediamtx|dvrs(/[a-f0-9-]{36}(/(test|snapshot|channels|segments|stream))?)?|auth|bootstrap|setup|password|export(/stop)?|tasks|events|settings|cache|outputs(/([A-Za-z0-9_-]+(/stream|/recover-rename|/upload/(bilibili|cloud189))?)?)?|playback/[a-zA-Z0-9_-]{1,64}/(segments|stream))|fonts/(inter|jetbrains-mono)\.woff2)$
+  - hostname: hik-console.example.com
+    path: ^/(|status/(login|logout)|api/status/overview|console(\.js|\.css)|(touch-controls|playback-coverage|task-presentation|output-player|ui-primitives|output-download|press-repeat|replay-controls|upload-accounts|debug-mark|mediamtx-reader|mediamtx-live-player|precision-timeline)\.js|touch-controls\.css|console-icon-v2(-192|-512)?\.(svg|png)|apple-touch-icon-v2\.png|site-v2\.webmanifest|fonts/(inter|jetbrains-mono)\.woff2|console/api/(setup|events|auth|bootstrap|password|tasks(/[a-f0-9-]{36}/dvr-http-sample)?|export(/stop)?|cache|config|cameras|mediamtx|schedules(/[a-f0-9-]{36})?|settings(/bilibili-cover)?|outputs(/[A-Za-z0-9_-]+(/stream|/thumbnail|/recover-rename|/upload/(bilibili|cloud189))?)?|upload-accounts(/(bilibili|cloud189)/(status|qr|start|cancel|verify|disconnect))?|uploads/cloud189/[a-f0-9-]{36}/(verify|retry|archive|restore)|dvrs(/[a-f0-9-]{36}(/(test|snapshot|channels|segments|stream|live))?)?|playback/[a-zA-Z0-9_-]{1,64}/(segments|stream|live/options|live/whep|live/sessions/[a-f0-9-]{36})|dvr-preview/(stop|[a-f0-9-]{36}/(index\.m3u8|init\.mp4|segment-[0-9]{6}\.(ts|m4s)))|dvr-sdk-preview/(stop|[a-f0-9-]{36}/media\.mp4)))$
     service: http://127.0.0.1:30002
   - service: http_status:404
-
-

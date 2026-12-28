@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import express from 'express';
-import { createDvrPreview, dvrRtspUrl, dvrPreviewArgs, hasMediaFragment, previewFailure, previewDiagnostics } from '../lib/dvr-preview-stream.js';
+import { createDvrPreview, dvrRtspUrl, dvrPreviewArgs, hasMediaFragment, previewFailure, previewDiagnostics,
+  PreviewTranscodeDisabledError, PREVIEW_TRANSCODE_DISABLED_MESSAGE } from '../lib/dvr-preview-stream.js';
 import { mainDvrChannel, parseDvrChannels } from '../lib/dvr-channels.js';
 
 const box = (type, bytes = Buffer.alloc(0)) => { const head = Buffer.alloc(8); head.writeUInt32BE(8 + bytes.length); head.write(type, 4); return Buffer.concat([head, bytes]); };
@@ -22,8 +23,19 @@ test('DVR preview keeps the selected recording channel and uses a separate live 
 test('RTSP owns codec discovery and timestamps; compatibility preview is bounded H264', () => {
   const copy = dvrPreviewArgs('rtsp://example/301', 8);
   assert.equal(copy.includes('h264'), false); assert.equal(copy[copy.indexOf('-c:v') + 1], 'copy');
+  assert.equal(copy.includes('-vf'), false); assert.equal(copy.includes('libx264'), false);
+  assert.equal(copy.includes('-tag:v'), false);
   assert.equal(copy[copy.indexOf('-rtsp_transport') + 1], 'tcp');
-  const compat = dvrPreviewArgs('rtsp://example/301', 8, 'compat');
+  for (const codec of ['h264', 'unknown', undefined]) assert.equal(dvrPreviewArgs('rtsp://example/301', 8, 'fmp4', { codec }).includes('-tag:v'), false);
+  const hevc = dvrPreviewArgs('rtsp://example/301', 8, 'fmp4', { codec: 'hevc' });
+  assert.equal(hevc[hevc.indexOf('-c:v') + 1], 'copy'); assert.equal(hevc[hevc.indexOf('-tag:v') + 1], 'hvc1');
+  // Transcoding is off by default: compat must be refused with a mappable 400.
+  for (const options of [undefined, {}, { transcode: false }, { transcode: 'true' }]) {
+    assert.throws(() => dvrPreviewArgs('rtsp://example/301', 8, 'compat', options),
+      error => error instanceof PreviewTranscodeDisabledError && error.status === 400 && error.code === 'BAD_REQUEST' && error.message === PREVIEW_TRANSCODE_DISABLED_MESSAGE);
+  }
+  const compat = dvrPreviewArgs('rtsp://example/301', 8, 'compat', { transcode: true, codec: 'hevc' });
+  assert.equal(compat.includes('-tag:v'), false);
   assert.equal(compat[compat.indexOf('-c:v') + 1], 'libx264');
   assert.match(compat[compat.indexOf('-vf') + 1], /1280.*720/);
   assert.equal(compat[compat.indexOf('-threads') + 1], '2');
@@ -44,7 +56,70 @@ test('channel list contains one named entry per camera, with optional live subst
   const channels = await parseDvrChannels(streams, names);
   assert.deepEqual(channels.map(c => [c.id, c.name, c.substreamId]), [['101', '主球场', '102'], ['201', '西侧', null], ['301', '镜头 3', null]]);
   assert.equal(channels[0].codec, 'H.265');
+  assert.equal(channels[0].substreamCodec, ''); assert.equal(channels[1].substreamCodec, '');
+  const withSub = await parseDvrChannels('<StreamingChannelList><StreamingChannel><id>101</id><Video><videoCodecType>H.265</videoCodecType></Video></StreamingChannel><StreamingChannel><id>102</id><Video><videoCodecType>H.264</videoCodecType></Video></StreamingChannel></StreamingChannelList>');
+  assert.deepEqual([withSub[0].codec, withSub[0].substreamCodec], ['H.265', 'H.264']);
   assert.equal((await parseDvrChannels(streams, '<invalid'))[0].name, '镜头 1');
+});
+
+// Runs the real fMP4 stream route from server.js with injected collaborators.
+async function fmp4StreamRoute({ transcode, channels = [], previous = null }) {
+  const { readFile } = await import('node:fs/promises'), vm = await import('node:vm');
+  const { previewCodecForTracks } = await import('../lib/preview-config.js');
+  const source = await readFile(new URL('../server.js', import.meta.url), 'utf8');
+  const begin = source.indexOf("app.get('/console/api/dvrs/:id/stream', async (req, res) =>");
+  const end = source.indexOf('const consoleDvrPreview =', begin);
+  assert.ok(begin >= 0 && end > begin);
+  const events = [], starts = [], channelReads = [];
+  let handler;
+  const context = vm.createContext({ app: { get(_path, fn) { handler = fn; } }, exportRecoveryBlocked: false, getRunningTask: () => null,
+    checkDvrPreviewGeneration() {}, getConsoleDvr: () => ({ id: 'fixture' }), CHANNEL_PATTERN: /^\d{1,8}$/, mainDvrChannel,
+    readPreviewConfig: () => ({ transcode }), previewCodecForTracks, PREVIEW_TRANSCODE_DISABLED_MESSAGE,
+    readConsoleDvrChannels: async () => { channelReads.push(1); return channels; },
+    dvrRtspUrl: (_device, track) => `rtsp://fixture.invalid/${track}`,
+    consolePreviewGeneration: 0, activePreview: previous, consoleDvrHls: null, consoleDvrSdk: null,
+    consoleDvrPreview(options) {
+      events.push('start'); starts.push(options);
+      const session = { finished: false, stop: async () => {} };
+      options.res.status(204).end();
+      return session;
+    } });
+  if (previous) previous.stop = async reason => { events.push(`stop:${reason}`); context.activePreview = null; };
+  vm.runInContext(source.slice(begin, end), context);
+  const app = express(); app.get('/stream', handler);
+  const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+  const url = query => `http://127.0.0.1:${server.address().port}/stream?channel=101&start=2026-10-01T04:00:00.000Z&duration=10&${query}`;
+  return { context, events, starts, channelReads, url, close: () => { server.closeAllConnections(); return new Promise(resolve => server.close(resolve)); } };
+}
+
+test('fMP4 route rejects compat with 400 BAD_REQUEST before touching NVR or the current preview when transcode is off', async t => {
+  const previous = { finished: false };
+  const route = await fmp4StreamRoute({ transcode: false, previous }); t.after(route.close);
+  const response = await fetch(route.url('format=compat'));
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), { success: false, error: PREVIEW_TRANSCODE_DISABLED_MESSAGE, code: 'BAD_REQUEST' });
+  assert.deepEqual(route.events, []); assert.equal(route.channelReads.length, 0);
+  assert.equal(route.context.activePreview, previous); assert.equal(route.context.consolePreviewGeneration, 0);
+});
+
+test('fMP4 route passes cached codec and transcode=false to source-stream preview', async t => {
+  const route = await fmp4StreamRoute({ transcode: false, channels: [{ id: '101', codec: 'H.265', substreamId: '102', substreamCodec: 'H.264' }] }); t.after(route.close);
+  const response = await fetch(route.url('format=fmp4'));
+  assert.equal(response.status, 204); assert.equal(response.headers.get('x-hikclip-source-codec'), 'hevc');
+  assert.equal(route.starts.length, 1);
+  assert.deepEqual([route.starts[0].format, route.starts[0].transcode, route.starts[0].codec], ['fmp4', false, 'hevc']);
+  assert.deepEqual(Array.from(route.starts[0].urls), ['rtsp://fixture.invalid/101']);
+});
+
+test('with transcode on, compat preview still stops the existing preview first (single global preview)', async t => {
+  const previous = { finished: false };
+  const route = await fmp4StreamRoute({ transcode: true, previous }); t.after(route.close);
+  const response = await fetch(route.url('format=compat'));
+  assert.equal(response.status, 204);
+  assert.deepEqual(route.events, ['stop:superseded', 'start']);
+  assert.deepEqual([route.starts[0].format, route.starts[0].transcode, route.starts[0].codec], ['compat', true, 'unknown']);
+  assert.notEqual(route.context.activePreview, previous);
+  assert.equal(route.context.activePreview.finished, false);
 });
 function child() {
   const process = new EventEmitter(); process.stdout = new PassThrough(); process.stderr = new PassThrough(); process.signals = [];
@@ -89,6 +164,24 @@ test('first-media watchdog terminates bounded attempts without returning init-on
   assert.equal(result.response.status, 504); assert.equal(result.children.length, 2);
   assert.equal(result.children.every(p => p.signals.includes('SIGTERM')), true);
 });
+test('compat preview with transcoding off is a 400 before any recorder session is spawned', () => {
+  let spawns = 0; const response = new PreviewResponse();
+  const preview = createDvrPreview({ ffmpegPath: 'fixture', spawn: () => { spawns++; return heldChild(); } });
+  const session = preview({ res: response, urls: ['rtsp://fixture/main'], duration: 8, format: 'compat' });
+  assert.equal(spawns, 0); assert.equal(session.finished, true); assert.equal(response.statusCode, 400);
+  assert.deepEqual(response.body, { success: false, error: PREVIEW_TRANSCODE_DISABLED_MESSAGE });
+});
+test('preview passes transcode and codec through to the FFmpeg arguments', async t => {
+  const calls = [], processes = [];
+  const preview = createDvrPreview({ ffmpegPath: 'fixture', spawn: (_, args) => { calls.push(args); const p = heldChild(); processes.push(p); return p; } });
+  const sessions = [
+    preview({ res: new PreviewResponse(), urls: ['rtsp://fixture/main'], duration: 8, codec: 'hevc' }),
+    preview({ res: new PreviewResponse(), urls: ['rtsp://fixture/main'], duration: 8, format: 'compat', transcode: true }),
+  ];
+  t.after(async () => { const stopped = sessions.map(s => s.stop()); for (const p of processes) p.complete(0); await Promise.all(stopped); });
+  assert.equal(calls[0][calls[0].indexOf('-c:v') + 1], 'copy'); assert.equal(calls[0][calls[0].indexOf('-tag:v') + 1], 'hvc1');
+  assert.equal(calls[1][calls[1].indexOf('-c:v') + 1], 'libx264');
+});
 test('failure classification only returns fixed safe messages', () => {
   for (const text of ['Connection refused rtsp://a:b@x', '404 Not Found rtsp://a:b@x', 'unknown rtsp://a:b@x']) assert.doesNotMatch(previewFailure(text), /rtsp|a:b/);
 });
@@ -114,7 +207,7 @@ test('real HEVC input produces bounded browser-compatible H264 fragments', { tim
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const source = path.join(dir, 'hevc.mp4'), target = path.join(dir, 'compat.mp4');
   await run(ffmpegPath, ['-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=1600x900:rate=10', '-t', '0.4', '-an', '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'pools=1:frame-threads=1:log-level=error', '-pix_fmt', 'yuv420p', '-y', source]);
-  const full = dvrPreviewArgs('rtsp://fixture', 0.4, 'compat');
+  const full = dvrPreviewArgs('rtsp://fixture', 0.4, 'compat', { transcode: true });
   const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', source, ...full.slice(full.indexOf('-i') + 2)];
   args[args.length - 1] = target;
   await run(ffmpegPath, args);

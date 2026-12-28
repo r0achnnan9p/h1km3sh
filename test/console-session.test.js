@@ -5,7 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash, createHmac } from 'node:crypto';
-import { createPublicGateway, createStatusPasswordHash, readStatusSessionSeconds } from '../lib/mcp-security.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash, readStatusSessionSeconds } from '../lib/gateway-security.js';
 import { createStatusPasswordStore } from '../lib/status-password-store.js';
 import { CONSOLE_CONFIG_OWNER } from '../lib/console-config.js';
 
@@ -21,8 +22,8 @@ async function listen(options = {}) {
   app.get('/console/api/bootstrap', (_req, res) => res.json({ ok: true }));
   app.get('/console/api/config', (req, res) => res.json(req[CONSOLE_CONFIG_OWNER]));
   app.put('/console/api/settings', (_req, res) => res.json({ ok: true }));
-  const server = createPublicGateway(app, {
-    token, baseUrl: origin + basePath, statusPasswordHash: passwordHash,
+  const server = createConsoleGateway(app, {
+    secret: token, baseUrl: origin + basePath, statusPasswordHash: passwordHash,
     getStatus: () => ({ tasks: [] }), ...options,
   }).listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -51,7 +52,7 @@ test('console session duration defaults to 30 days and is bounded to 1–720 int
     assert.throws(() => readStatusSessionSeconds({ HIKCLIP_STATUS_SESSION_HOURS: hours }), /1–720/);
   }
   for (const statusSessionSeconds of [0, 3599, thirtyDays + 1, Infinity, NaN, '3600', 3600.5]) {
-    assert.throws(() => createPublicGateway(express(), { token, baseUrl: origin, statusSessionSeconds }), /1 小时到 30 天/);
+    assert.throws(() => createConsoleGateway(express(), { secret: token, baseUrl: origin, statusSessionSeconds }), /1 小时到 30 天/);
   }
 });
 
@@ -117,7 +118,7 @@ test('remembered sessions reject malformed, tampered and overlong signed cookies
 test('environment-managed remembered session survives a new gateway and store; secret rotation revokes it', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'console-session-restart-'));
   const filePath = path.join(root, 'absent-auth.json');
-  const options = secret => ({ token: secret, statusPasswordStore: createStatusPasswordStore({ filePath, loginPassword: password, sessionSecret: secret }) });
+  const options = secret => ({ secret, statusPasswordStore: createStatusPasswordStore({ filePath, loginPassword: password, sessionSecret: secret }) });
   let server;
   try {
     server = await listen(options(token));

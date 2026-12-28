@@ -1,7 +1,7 @@
 {
   "name": "h1km3sh",
   "version": "0.1.0",
-  "description": "Self-hosted MediaMTX/Hikvision recording, playback, MP4 export and MCP console",
+  "description": "Self-hosted MediaMTX/Hikvision recording, playback, MP4 export and web console",
   "main": "server.js",
   "scripts": {
     "test": "node --test",
@@ -27,7 +27,6 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
-    "cors": "^2.8.6",
     "express": "^5.2.1",
     "xml2js": "^0.6.2"
   },

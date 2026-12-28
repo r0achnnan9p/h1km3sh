@@ -1,5 +1,5 @@
 [Unit]
-Description=摄像头 MCP 天翼云盘上传队列
+Description=摄像头录像 天翼云盘上传队列
 After=network-online.target
 Wants=network-online.target
 

@@ -1,4 +1,4 @@
-import { createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 
 if (!process.stdin.isTTY || typeof process.stdin.setRawMode !== 'function') {
   process.stderr.write('请在交互式终端运行此脚本。\n');

@@ -1,5 +1,5 @@
 [Unit]
-Description=摄像头 MCP 哔哩哔哩投稿队列
+Description=摄像头录像 哔哩哔哩投稿队列
 After=network-online.target
 Wants=network-online.target
 

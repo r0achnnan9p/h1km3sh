@@ -1,4 +1,4 @@
-import { iconSvg } from '../public/ui-primitives.js';
+import { iconSvg, SIZE_CLASSES } from '../public/ui-primitives.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,7 +30,7 @@ function harness({ showFails = false } = {}) {
   const previous = new Node('button');
   document = { documentElement: root, body: new Node('body'), activeElement: previous, createElement: tag => new Node(tag), querySelector: () => previous };
   const window = { innerHeight: 932, matchMedia: () => ({ matches: true }), scrollX: 0, scrollY: 150, scrollTo: (x,y) => scrolls.push([x,y]), addEventListener() {}, removeEventListener() {} };
-  const context = vm.createContext({ iconSvg, document, window, requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
+  const context = vm.createContext({ iconSvg, SIZE_CLASSES, document, window, requestAnimationFrame: () => 1, cancelAnimationFrame() {} });
   vm.runInContext(source, context);
   return { context, document, root, previous, closes, scrolls };
 }

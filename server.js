@@ -1,5 +1,8 @@
+// Must stay the first import: `server.js mcp` exits here before any other module evaluates.
+import './lib/retired-mcp-entry.js';
 import express from 'express';
-import { mountConsoleConfig, configSnapshot, readPlaybackUrl, preparationGuard, consoleConfigJsonError } from './lib/console-config.js';
+import { mountConsoleConfig, configSnapshot, readPlaybackUrl, preparationGuard } from './lib/console-config.js';
+import { ensureErrorCode, errorHandler } from './lib/api-errors.js';
 import { cameraSourceIdentity } from './lib/source-identity.js';
 import { probeDevice, snapshotDevice } from './lib/device-probe.js';
 import { deviceHttpOrigin, deviceEndpointIdentity, deviceCacheKey, normalizeDeviceEndpoint } from './lib/device-endpoint.js';
@@ -11,34 +14,28 @@ import path from 'path';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'url';
 import fs from 'fs';
-import xml2js from 'xml2js';
-import cors from 'cors';
 import crypto from 'crypto';
 import { ffmpegPath, ffprobePath } from './lib/ffmpeg-paths.js';
 import { getLanAddresses } from './lib/lan-address.js';
 import { runServiceCli } from './lib/service-manager.js';
 import { writeRuntimeFile, registerRuntimeCleanup } from './lib/runtime-file.js';
-import { runMp4DownloadPipeline, compactToIso } from './lib/mp4-download-pipeline.js';
+import { runMp4DownloadPipeline } from './lib/mp4-download-pipeline.js';
 import { searchRecordings } from './lib/recording-search.js';
 import { runRtspClipExport, compactToMs, msToCompact } from './lib/rtsp-clip-export.js';
-import { pullRtspRaw } from './lib/rtsp-client.js';
 import { dvrExportError, dvrExportFailure, dvrRtspFailureDiagnostics, isDvrExportError } from './lib/dvr-export-errors.js';
-import { resolvePreviewTrack } from './lib/record-tracks.js';
-import { createDvrPreview, dvrRtspUrl } from './lib/dvr-preview-stream.js';
+import { createDvrPreview, dvrRtspUrl, PREVIEW_TRANSCODE_DISABLED_MESSAGE } from './lib/dvr-preview-stream.js';
+import { readPreviewConfig, previewCodecForTracks } from './lib/preview-config.js';
 import { createDvrHlsPreview, DVR_HLS_MAX_SECONDS } from './lib/dvr-hls-preview.js';
 import { sdkEnabled, sdkDownloadMp4, sanitizeSdkMetadata, killSdkProcessesNow } from './lib/dvr-sdk.js';
 import { createDvrSdkPreview } from './lib/dvr-sdk-preview.js';
 import { parseDvrChannels, mainDvrChannel } from './lib/dvr-channels.js';
-import { getChannelFps } from './lib/stream-params.js';
 import { setProgressStatusHook } from './lib/progress-reporter.js';
 import { findRunningTask } from './lib/task-registry.js';
-import { runMcpServer, createHikclipDispatcher } from './lib/mcp-server.js';
-import { mountMcpHttp } from './lib/mcp-http.js';
-import { createHikclipClient } from './lib/hikclip-client.js';
 import { createScheduler } from './lib/scheduler.js';
 import { getSchedules, getScheduleFilePath, updateSchedule, recordRun } from './lib/schedule-store.js';
+import { mountConsoleSchedules } from './lib/console-schedules.js';
 import { mountOutputThumbnails } from './lib/output-thumbnails.js';
-import { listOutputFiles, deleteOutputFile, isOutputFilename } from './lib/output-files.js';
+import { isOutputFilename } from './lib/output-files.js';
 import { listOutputLibrary, resolveLibraryOutput, deleteLibraryOutput, outputId, captureOutputSource, outputSourceUnchanged } from './lib/output-library.js';
 import { listDvrCache, cleanCompletedDvrCache } from './lib/cache-cleaner.js';
 import { createUploadQueue } from './lib/match-workflow.js';
@@ -55,34 +52,31 @@ import { mountMediaMtxLive } from './lib/mediamtx-live-routes.js';
 import { createPlaybackPreviewCache, previewIdentity, servePreviewFile } from './lib/playback-preview.js';
 import { dvrDateRange, normalizeDvrSegments } from './lib/dvr-playback.js';
 import { prepareMatchJob } from './lib/match-job.js';
-import { createMediaJobStore, mediaJobPage } from './lib/media-job-store.js';
+import { createMediaJobStore } from './lib/media-job-store.js';
 import {
   getAllDevices,
   getDeviceById,
   getActiveDevice,
-  addDevice,
-  updateDevice,
-  deleteDevice,
-  activateDevice,
   getDataFilePath,
 } from './lib/device-store.js';
-import { getSession, saveSession, getSessionFilePath } from './lib/session-store.js';
-import { cameraCatalog, getCamera, listCameras, resolveCamera } from './lib/camera-store.js';
+import { getSession, getSessionFilePath } from './lib/session-store.js';
+import { cameraCatalog, getCamera, resolveCamera } from './lib/camera-store.js';
 import { mediaChannelDiscovery } from './lib/media-channel-discovery.js';
 import { createMediaArchive } from './lib/media-archive.js';
-import { allocateArtifact, artifactRoot, artifactWorkDir, cleanArtifactWork, isArtifactPath } from './lib/artifacts.js';
+import { allocateArtifact, artifactWorkDir, cleanArtifactWork } from './lib/artifacts.js';
 import { createExportRecoveryStore, acquireExportLease, EXPORT_TERMINAL, RECOVERED_TASK, resolveRecoveryDevice } from './lib/export-recovery.js';
 import { createOutputRenameJournal } from './lib/output-rename-journal.js';
 import { renameManagedOutputFile } from './lib/managed-output-rename.js';
 import { publishExport, reconcilePublications } from './lib/export-publication.js';
-import { createExportQueue } from './lib/export-queue.js';
-import { CAMERA_JOB, TASK_RESERVATION, TASK_COMPLETION, prepareCameraJob } from './lib/camera-jobs.js';
+import { createExportQueue, CAMERA_JOB, TASK_RESERVATION, TASK_COMPLETION } from './lib/export-queue.js';
+import { prepareCameraJob } from './lib/camera-jobs.js';
 import { prepareConsoleExport } from './lib/console-export.js';
 import { createDvrHttpSampleControl, mountDvrHttpSample, DVR_HTTP_SAMPLE_TASK_ID } from './lib/dvr-http-sample-control.js';
 import { runDvrHttpSample, sanitizeDvrHttpSample, cleanupInterruptedDvrHttpSamples } from './lib/dvr-http-sample.js';
 import { toCompact, compactToDisplay } from './lib/hik-time.js';
-import { readMcpToken, readStatusPasswordHash, readStatusSessionSeconds, publicBaseUrl, signDownload, createPublicGateway, DOWNLOAD_LINK_TTL_SECONDS } from './lib/mcp-security.js';
-import { createCameraOAuth } from './lib/camera-oauth.js';
+import { readStatusPasswordHash, readStatusSessionSeconds } from './lib/gateway-security.js';
+import { resolveConsoleGatewayConfig, retiredMcpEnvNotice } from './lib/startup-config.js';
+import { createConsoleGateway } from './lib/console-gateway.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -90,119 +84,36 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
-const mcpToken = readMcpToken();
 const statusPasswordHash = readStatusPasswordHash();
 const statusSessionSeconds = readStatusSessionSeconds();
+// Gateway is enabled by a valid HIKCLIP_PUBLIC_PORT plus an HTTPS HIKCLIP_PUBLIC_BASE_URL; the
+// Gateway_Secret is only read (or generated) then. Failures go to stderr without the secret.
+let gatewayConfig;
+try { gatewayConfig = resolveConsoleGatewayConfig({ dataDir: path.dirname(getDataFilePath()) }); }
+catch (error) {
+  process.stderr.write(`控制台网关启动失败：${error.message}\n`);
+  process.exit(1);
+}
+const publicPort = gatewayConfig ? gatewayConfig.port : null;
+const gatewaySecret = gatewayConfig ? gatewayConfig.secret : '';
 const statusPasswordStore = createStatusPasswordStore({
   filePath: path.join(path.dirname(getDataFilePath()), 'public-console-auth.json'),
   initialHash: statusPasswordHash,
   loginPassword: process.env.HIKCLIP_LOGIN_PASSWORD || '',
-  sessionSecret: mcpToken,
+  sessionSecret: gatewaySecret,
 });
 // Do not pass the console password to later spawned media/worker processes.
 delete process.env.HIKCLIP_LOGIN_PASSWORD;
-const configuredPublicUrl = publicBaseUrl();
-const publicPort = process.env.HIKCLIP_PUBLIC_PORT ? Number(process.env.HIKCLIP_PUBLIC_PORT) : null;
-if (publicPort !== null && (!Number.isInteger(publicPort) || publicPort < 1 || publicPort > 65535 || !mcpToken || !configuredPublicUrl)) {
-  throw new Error('公网入口需要有效的 HIKCLIP_PUBLIC_PORT、MCP Token 与 HTTPS 公网地址。');
-}
-const downloadUrl = (url) => signDownload(url, { token: mcpToken, baseUrl: configuredPublicUrl });
-app.use(cors());
-app.use(express.json());
-app.use(consoleConfigJsonError);
-// Loopback native-deployment identity; the public gateway does not forward this route.
-app.get('/api/runtime-health', (_req, res) => res.json({ pid: process.pid, release: process.env.HIKCLIP_RELEASE_SHA || null,
+// `app` is the design's coreApp: every Console_API handler, reached only through the console
+// gateway (in-process forwarding); it never listens itself. 30001 is served by localApp below.
+// The identifier stays `app` because source-extraction tests slice server.js by `app.*` calls.
+app.use(express.json(), ensureErrorCode);
+// localApp (30001): loopback native-deployment identity only; the gateway does not forward it.
+const localApp = express();
+localApp.disable('x-powered-by');
+localApp.get('/api/runtime-health', (_req, res) => res.json({ pid: process.pid, release: process.env.HIKCLIP_RELEASE_SHA || null,
   preparationOnly: process.env.HIKCLIP_PREPARATION_ONLY === '1', recoveryReady: exportRecoveryBlocked === null }));
-// Mount through Express so case/trailing-slash matching agrees with device routes.
-app.use('/api/devices', (req, res, next) => {
-  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase()) && exportRecoveryBlocked) {
-    return res.status(503).json({ success: false, error: exportRecoveryBlocked });
-  }
-  if (['POST', 'PUT'].includes(req.method.toUpperCase())) return preparationGuard(req, res, next);
-  next();
-});
-const cameraOAuth = mcpToken && configuredPublicUrl ? createCameraOAuth({ baseUrl: configuredPublicUrl, loginToken: mcpToken,
-  stateFile: path.join(path.dirname(getDataFilePath()), 'oauth-state.json') }) : null;
-if (cameraOAuth) cameraOAuth.mount(app);
-app.use(express.static(path.join(__dirname, 'public')));
-
-// ===== Device Management API =====
-
-// GET /api/devices — list all devices + activeDeviceId
-app.get('/api/devices', (req, res) => {
-  const { devices, activeDeviceId } = getAllDevices();
-  res.json({ success: true, devices, activeDeviceId });
-});
-
-// GET /api/devices/active — get the currently active device (full info)
-app.get('/api/devices/active', (req, res) => {
-  const device = getActiveDevice();
-  if (!device) {
-    return res.json({ success: true, device: null });
-  }
-  res.json({ success: true, device });
-});
-
-// POST /api/devices — add a new device
-app.post('/api/devices', (req, res) => {
-  const { name, ip, username, password } = req.body;
-  if (!ip || !username || !password) {
-    return res.status(400).json({ success: false, error: 'ip, username, password 为必填' });
-  }
-  const device = addDevice({ name, ip, username, password });
-  res.json({ success: true, device });
-});
-
-// PUT /api/devices/:id — update a device
-app.put('/api/devices/:id', (req, res) => {
-  const updated = updateDevice(req.params.id, req.body);
-  if (!updated) {
-    return res.status(404).json({ success: false, error: '设备不存在' });
-  }
-  res.json({ success: true, device: updated });
-});
-
-// DELETE /api/devices/:id — delete a device
-app.delete('/api/devices/:id', (req, res) => {
-  const deleted = deleteDevice(req.params.id);
-  if (!deleted) {
-    return res.status(404).json({ success: false, error: '设备不存在' });
-  }
-  res.json({ success: true });
-});
-
-// PUT /api/devices/:id/activate — set as active device
-app.put('/api/devices/:id/activate', (req, res) => {
-  const device = activateDevice(req.params.id);
-  if (!device) {
-    return res.status(404).json({ success: false, error: '设备不存在' });
-  }
-  res.json({ success: true, device });
-});
-
-// ===== End Device Management API =====
-
-// ===== UI Session API =====
-// 界面上次选到哪儿（日期/起止时间/通道/导出方式）。放服务端而不是浏览器
-// localStorage，这样换浏览器或换电脑访问同一个实例看到的是同一份状态。
-
-app.get('/api/session', (req, res) => {
-  try {
-    res.json({ success: true, session: getSession() });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-app.put('/api/session', (req, res) => {
-  try {
-    res.json({ success: true, session: saveSession(req.body || {}) });
-  } catch (error) {
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-// ===== End UI Session API =====
+localApp.use((_req, res) => res.status(404).end());
 
 // Ensure downloads directory exists
 const downloadsDir = path.resolve(process.env.HIKVISION_DOWNLOADS_DIR || path.join(__dirname, 'downloads'));
@@ -211,19 +122,6 @@ if (!fs.existsSync(downloadsDir)) {
 }
 let mediaPlayback = createMediaMtxPlayback({ baseUrl: readPlaybackUrl() });
 const playbackPreviews = createPlaybackPreviewCache({ root: path.join(path.dirname(getDataFilePath()), 'playback-preview') });
-
-// 成品 MP4 直接给出下载 URL（MCP 的 list_outputs 会把它回给使用者）。
-// 只放行 .mp4：downloads/ 里还躺着几 GB 一个的 .hikraw 分片缓存，
-// 那些是中间产物，没有理由让它们可以被整个局域网拖走。
-app.use('/downloads', (req, res, next) => {
-  if (!req.path.toLowerCase().endsWith('.mp4')) return res.status(404).end();
-  next();
-}, express.static(downloadsDir));
-
-app.use('/artifacts', (req, res, next) => {
-  if (!isArtifactPath(req.path.slice(1))) return res.status(404).end();
-  next();
-}, express.static(artifactRoot(), { dotfiles: 'deny', index: false }));
 
 // Helper to run curl with digest auth
 async function curlDigest(ip, user, pass, url) {
@@ -306,7 +204,7 @@ const exportQueue = createExportQueue({
 // A read-only secondary instance must never mutate the active owner's files or uploads.
 app.use((req, res, next) => {
   if (exportRecoveryBlocked && !['GET', 'HEAD', 'OPTIONS'].includes(req.method)
-    && /^\/(?:console\/)?api\/(?:outputs|export|cache|bilibili|cameras\/(?:clip|snapshot|timeline|match))(?:\/|$)/.test(req.path)) {
+    && /^\/console\/api\/(?:outputs|export|cache)(?:\/|$)/.test(req.path)) {
     return res.status(503).json({ success: false, error: exportRecoveryBlocked });
   }
   next();
@@ -353,7 +251,7 @@ function broadcastProgress(taskId, status, progress, message) {
 }
 
 // 管线内部（ProgressReporter）广播时同步更新 activeTasks，
-// 保证页面刷新后 /api/status 返回实时进度
+// 保证页面刷新后控制台任务状态返回实时进度
 setProgressStatusHook((taskId, status, progress, message, speed, speedX, details = {}) => {
   const existing = activeTasks.get(taskId);
   if ((existing?.cameraJob || existing?.managedExport) && !existing.finalizing) {
@@ -380,7 +278,7 @@ setProgressStatusHook((taskId, status, progress, message, speed, speedX, details
     speedX: Number.isFinite(speedX) ? speedX : null,
     speedUpdatedAt: Number.isFinite(speed) && speed >= 0 ? Date.now() : null,
     startTime: existing?.startTime || Date.now(),
-    // 与 broadcastProgress 同步保留 filename（进行中文件保护，见 DELETE/PUT /api/outputs）
+    // 与 broadcastProgress 同步保留 filename（进行中文件保护，见 DELETE/PUT /console/api/outputs/:id）
     filename: existing?.filename,
     controller: isFinal && !exportQueue.owns(taskId) ? undefined : existing?.controller,
   });
@@ -446,295 +344,8 @@ function getInProgressOutputFilenames() {
 const CHANNEL_PATTERN = /^\d{1,8}$/;
 const HIK_COMPACT_TIME_PATTERN = /^\d{8}T\d{6}Z$/;
 
-// 1. Get Channels
-app.get('/api/channels', async (req, res) => {
-  const { ip, user, pass } = req.query;
-  console.log(`[API] Fetching channels from ${ip}...`);
-  
-  if (!ip || !user || !pass) {
-    return res.status(400).json({ success: false, error: 'Missing device credentials' });
-  }
-
-  try {
-    const xml = await curlDigest(ip, user, pass, '/ISAPI/Streaming/channels');
-    const parser = new xml2js.Parser({ explicitArray: false });
-    const result = await parser.parseStringPromise(xml);
-    
-    let channels = [];
-    const list = result.StreamingChannelList?.StreamingChannel;
-    
-    if (list) {
-      const channelArray = Array.isArray(list) ? list : [list];
-      channels = channelArray.map(ch => ({
-        id: ch.id,
-        name: ch.channelName || ch.id,
-        resolution: ch.Video?.videoResolutionWidth ? `${ch.Video.videoResolutionWidth}x${ch.Video.videoResolutionHeight}` : 'Unknown'
-      }));
-    }
-    
-    res.json({ success: true, channels, playbackTransport: sdkEnabled(device) ? 'hcnetsdk' : 'rtsp' });
-  } catch (error) {
-    console.error('Error fetching channels:', error);
-    let errorMsg = error.message;
-    if (error.message.includes('timeout') || error.code === 28) {
-      errorMsg = '连接超时，请检查服务器与录像机之间的网络连通性。';
-    } else if (error.message.includes('401') || error.message.includes('digest')) {
-      errorMsg = '认证失败，请检查用户名或密码。';
-    }
-    res.status(500).json({ success: false, error: errorMsg });
-  }
-});
-
-// 2. Preview Frame — RTSP playback seek
-//
-// Fetches a single JPEG frame for the requested historical time.
-// Uses RTSP /Streaming/tracks/{ch}?starttime=...&endtime=... which is the only
-// endpoint that actually seeks to a specific playback time on Hikvision NVRs.
-// /Streaming/Channels/ silently ignores starttime and returns live, so we do
-// NOT use it as a fallback — that would mislead the user into thinking they
-// are looking at a historical frame.
-//
-// On failure this endpoint returns HTTP 503 with a JSON error so the client
-// can transparently fall back to /api/preview-via-download.
-
-app.get('/api/preview', (req, res) => {
-  const { ip, user, pass, channel, time } = req.query; // time format: 20260509T210500Z
-  console.log(`[API] Preview (RTSP) request: ${ip}, channel ${channel}, time ${time}`);
-
-  if (!ip || !user || !pass || !channel || !time) {
-    return res.status(400).json({ success: false, error: 'Missing device credentials, channel, or time' });
-  }
-
-  // Calculate end time (time + 2s) so the DVR has something to stream.
-  const year = time.slice(0, 4);
-  const month = time.slice(4, 6);
-  const day = time.slice(6, 8);
-  const hour = time.slice(9, 11);
-  const minute = time.slice(11, 13);
-  const second = time.slice(13, 15);
-
-  const startDate = new Date(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`);
-  const endDate = new Date(startDate.getTime() + 2000);
-  const endStr = endDate.toISOString().replace(/[-:]/g, '').split('.')[0] + 'Z';
-
-  const rtspUrl = `rtsp://${user}:${pass}@${ip}:554/Streaming/tracks/${channel}/?starttime=${time}&endtime=${endStr}`;
-  console.log(`[API] Preview RTSP URL: rtsp://${user}:***@${ip}:554/Streaming/tracks/${channel}/?starttime=${time}&endtime=${endStr}`);
-
-  const ffmpegArgs = [
-    '-rtsp_transport', 'tcp',
-    '-timeout', '8000000',
-    '-i', rtspUrl,
-    '-vframes', '1',
-    '-q:v', '2',
-    '-f', 'image2pipe',
-    '-vcodec', 'mjpeg',
-    '-'
-  ];
-
-  const ffmpeg = spawn(ffmpegPath, ffmpegArgs);
-  let hasData = false;
-  const chunks = [];
-  let stderr = '';
-
-  ffmpeg.on('error', (err) => {
-    console.error('[API] Preview ffmpeg spawn error:', err);
-    if (!res.headersSent) {
-      res.status(500).json({ success: false, error: 'FFmpeg 启动失败: ' + err.message });
-    }
-  });
-
-  ffmpeg.stdout.on('data', (chunk) => {
-    hasData = true;
-    chunks.push(chunk);
-  });
-
-  ffmpeg.stderr.on('data', (chunk) => {
-    stderr += chunk.toString();
-  });
-
-  ffmpeg.on('close', (code) => {
-    if (code === 0 && hasData) {
-      if (!res.headersSent) {
-        res.setHeader('Content-Type', 'image/jpeg');
-        res.end(Buffer.concat(chunks));
-      }
-      return;
-    }
-    // Extract a useful error line from ffmpeg stderr
-    const errLine = (stderr.split('\n').find(l => /400|401|403|Bad Request|Unauthorized|Invalid|Error/.test(l)) || '').trim();
-    console.log(`[API] Preview RTSP failed (code=${code}): ${errLine || '(no specific error)'}`);
-    if (!res.headersSent) {
-      res.status(503).json({
-        success: false,
-        error: 'RTSP seek failed',
-        detail: errLine || `ffmpeg exited with code ${code}`,
-      });
-    }
-  });
-});
-
-// 2b. Preview Frame — ISAPI HTTP download fallback
-//
-// For NVR firmware that rejects arbitrary RTSP seeks (observed on
-// DS-7816NB-K2 V4.30), grab a short window via POST /ISAPI/ContentMgmt/download
-// and decode a single frame locally with ffmpeg. The download is hard-capped
-// at PREVIEW_DL_MAX_SECONDS real time; we only need one I-frame, not the whole
-// segment, so we kill the curl process as soon as ffmpeg produces a frame.
-const PREVIEW_DL_MAX_SECONDS = 8;
-
-app.get('/api/preview-via-download', async (req, res) => {
-  const { ip, user, pass, channel, time } = req.query;
-  console.log(`[API] Preview (download) request: ${ip}, channel ${channel}, time ${time}`);
-
-  if (!ip || !user || !pass || !channel || !time) {
-    return res.status(400).json({ success: false, error: 'Missing device credentials, channel, or time' });
-  }
-
-  // Convert compact "20260509T210500Z" -> ISO "2026-05-09T21:05:00Z"
-  const isoStart = `${time.slice(0,4)}-${time.slice(4,6)}-${time.slice(6,8)}T${time.slice(9,11)}:${time.slice(11,13)}:${time.slice(13,15)}Z`;
-  const startMs = Date.parse(isoStart);
-  if (Number.isNaN(startMs)) {
-    return res.status(400).json({ success: false, error: 'Invalid time format' });
-  }
-  // Use a 10s window — the NVR streams real-time anyway; we kill it early.
-  const isoEnd = new Date(startMs + 10 * 1000).toISOString().split('.')[0] + 'Z';
-
-  // Step 1: search for the recording segment containing `time` so we can build
-  // a proper playbackURI (some firmwares require the `name` parameter).
-  let segment;
-  try {
-    const files = await searchRecordings(ip, user, pass, channel, isoStart, isoEnd, req.query.httpPort);
-    if (!files || files.length === 0) {
-      return res.status(404).json({ success: false, error: '该时间点无录像文件' });
-    }
-    segment = files[0];
-  } catch (err) {
-    console.error('[API] preview-via-download search failed:', err.message);
-    return res.status(500).json({ success: false, error: '搜索录像失败: ' + err.message });
-  }
-
-  // Step 2: build the download request. We want the stream to START at `time`,
-  // not at the segment start, so rewrite the playbackURI's starttime.
-  const compactStart = time; // 20260509T210500Z
-  const compactEnd = isoEnd.replace(/[-:]/g, '');
-  const playbackURI = segment.playbackURI
-    .replace(/starttime=[^&]+/, `starttime=${compactStart}`)
-    .replace(/endtime=[^&]+/, `endtime=${compactEnd}`);
-
-  const escapedURI = playbackURI.replace(/&/g, '&amp;');
-  const xmlBody = `<downloadRequest><playbackURI>${escapedURI}</playbackURI></downloadRequest>`;
-  const tempBodyFile = path.join(downloadsDir, `preview_body_${crypto.randomUUID()}.xml`);
-  fs.writeFileSync(tempBodyFile, xmlBody, 'utf-8');
-
-  const curlCmd = process.platform === 'win32' ? 'curl.exe' : 'curl';
-  const curlArgs = [
-    '--connect-timeout', '5',
-    '--max-time', String(PREVIEW_DL_MAX_SECONDS),
-    '-s',
-    '--digest',
-    '-u', `${user}:${pass}`,
-    '-X', 'POST',
-    '-H', 'Content-Type: application/xml',
-    '--data-binary', `@${tempBodyFile}`,
-    `${deviceHttpOrigin({ ip, httpPort: req.query.httpPort })}/ISAPI/ContentMgmt/download`,
-  ];
-
-  // Step 3: curl stdout -> ffmpeg stdin -> single JPEG frame
-  // Hikvision ISAPI download returns MPEG-PS containing H.264 video + G.711
-  // audio. We let ffmpeg auto-detect the format (don't pin with -f) so it
-  // works across firmware variants.
-  const curlProc = spawn(curlCmd, curlArgs);
-  const ffmpegProc = spawn(ffmpegPath, [
-    '-analyzeduration', '2000000',  // 2s is plenty to find the first I-frame
-    '-probesize', '2000000',
-    '-i', 'pipe:0',
-    '-vframes', '1',
-    '-q:v', '2',
-    '-f', 'image2pipe',
-    '-vcodec', 'mjpeg',
-    '-',
-  ]);
-
-  let settled = false;
-  const cleanup = () => {
-    try { curlProc.kill('SIGKILL'); } catch (_) {}
-    try { ffmpegProc.kill('SIGKILL'); } catch (_) {}
-    try { fs.unlinkSync(tempBodyFile); } catch (_) {}
-  };
-
-  curlProc.stdout.on('data', (chunk) => {
-    if (!ffmpegProc.stdin.destroyed) {
-      ffmpegProc.stdin.write(chunk);
-    }
-  });
-  curlProc.stdout.on('end', () => {
-    try { ffmpegProc.stdin.end(); } catch (_) {}
-  });
-  curlProc.stderr.on('data', () => {});
-  curlProc.on('error', (err) => {
-    if (settled) return;
-    settled = true;
-    cleanup();
-    if (!res.headersSent) res.status(500).json({ success: false, error: 'curl 启动失败: ' + err.message });
-  });
-
-  const chunks = [];
-  let ffStderr = '';
-  ffmpegProc.stdout.on('data', (c) => chunks.push(c));
-  ffmpegProc.stderr.on('data', (c) => { ffStderr += c.toString(); });
-  ffmpegProc.stdin.on('error', () => {}); // Ignore EPIPE when we kill early
-
-  ffmpegProc.on('close', (code) => {
-    if (settled) return;
-    settled = true;
-    // Kill curl in case it's still streaming (we got our frame already)
-    try { curlProc.kill('SIGKILL'); } catch (_) {}
-    try { fs.unlinkSync(tempBodyFile); } catch (_) {}
-
-    if (chunks.length > 0) {
-      const jpeg = Buffer.concat(chunks);
-      if (!res.headersSent) {
-        res.setHeader('Content-Type', 'image/jpeg');
-        res.end(jpeg);
-      }
-      return;
-    }
-    const errLine = (ffStderr.split('\n').find(l => /Invalid|Error|unable/i.test(l)) || '').trim();
-    console.log(`[API] preview-via-download ffmpeg code=${code}: ${errLine}`);
-    if (!res.headersSent) {
-      res.status(503).json({
-        success: false,
-        error: '下载方式获取帧失败',
-        detail: errLine || `ffmpeg exited with code ${code}`,
-      });
-    }
-  });
-
-  // Safety: if nothing happens within the download budget + 3s, give up.
-  setTimeout(() => {
-    if (settled) return;
-    settled = true;
-    cleanup();
-    if (!res.headersSent) {
-      res.status(504).json({ success: false, error: 'Preview download timed out' });
-    }
-  }, (PREVIEW_DL_MAX_SECONDS + 3) * 1000);
-
-  // Clean up on client disconnect
-  res.on('close', () => {
-    if (!settled) {
-      settled = true;
-      cleanup();
-    }
-  });
-});
-
-// 2c. Preview Stream — 可播放的历史回放预览（MJPEG）
-//
-// 链路：自研 RTSP 客户端按 1X 实时拉裸 H.264（普通 PLAY，NVR 按回放速率派发）
-//       → ffmpeg 解码缩放转 MJPEG → multipart/x-mixed-replace 推给 <img>。
-// 全局同时只保留一路预览流（NVR 回放会话池有限且回收慢，实测多开会互相拖慢），
-// 新请求到来或浏览器断开都会立即终止旧会话。
+// 预览会话：全局同时只保留一路（NVR 回放会话池有限且回收慢，实测多开会互相拖慢），
+// 新请求到来或浏览器断开都会立即终止旧会话；导出启动前也会先停掉当前预览。
 let activePreview = null;
 let consolePreviewGeneration = 0;
 function getConsoleDvrHls() {
@@ -743,167 +354,14 @@ function getConsoleDvrHls() {
 }
 function getConsoleDvrSdk() {
   return consoleDvrSdk ||= createDvrSdkPreview({ root: path.join(path.dirname(getDataFilePath()), 'dvr-sdk-preview'),
-    download: options => sdkDownloadMp4({ ...options, curlDigest }) });
+    download: options => sdkDownloadMp4({ ...options, curlDigest, transcode: readPreviewConfig().transcode }) });
 }
 function checkDvrPreviewGeneration(req) {
   if (req.query.client || req.query.generation) getConsoleDvrHls().accept(String(req.query.client || ''), req.query.generation);
 }
 
-app.get('/api/preview-stream', async (req, res) => {
-  if (exportRecoveryBlocked || getRunningTask()) return res.status(409).json({ success: false, error: '导出或恢复任务正在运行，请稍后预览。' });
-  const { ip, user, pass, channel, time } = req.query;
-  if (!ip || !user || !pass || !channel || !time) {
-    return res.status(400).json({ success: false, error: 'Missing parameters' });
-  }
-  if (!CHANNEL_PATTERN.test(String(channel))) {
-    return res.status(400).json({ success: false, error: 'Invalid channel' });
-  }
-  if (!HIK_COMPACT_TIME_PATTERN.test(String(time))) {
-    return res.status(400).json({ success: false, error: 'Invalid time format' });
-  }
-  // 单次播放窗口上限 30 分钟，默认 10 分钟（到点自动停，防止挂机占用会话）
-  const duration = Math.min(Math.max(parseInt(req.query.duration, 10) || 600, 10), 1800);
-
-  const startMs = compactToMs(time);
-  if (Number.isNaN(startMs)) {
-    return res.status(400).json({ success: false, error: 'Invalid time format' });
-  }
-  const endCompact = msToCompact(startMs + duration * 1000);
-  const generation = ++consolePreviewGeneration;
-
-  // 录了子码流就用子码流（码率通常低一个数量级），没录则回落主码流。
-  // 探测结果按设备缓存 5 分钟，不会每次预览都多打一次 ISAPI。
-  const { track, isSubstream, fps: trackFps } = await resolvePreviewTrack(ip, user, pass, channel, req.query.httpPort);
-  // 输入帧率决定 -re 的节流速度，取错会让播放整体偏快/偏慢。
-  // 优先用录像 track 自报的帧率（实测 25fps），拿不到才去查通道的 maxFrameRate
-  // ——后者在「全帧率」配置下报 0，只能回落默认值。
-  const srcFps = trackFps || await getChannelFps(ip, user, pass, track, req.query.httpPort);
-
-  if (res.destroyed) return;
-  if (generation !== consolePreviewGeneration) return res.status(409).json({ success: false, error: 'Preview superseded' });
-
-  console.log(`[API] Preview stream: ${ip} track${track}${isSubstream ? ' (substream)' : ''} @ ${time} (+${duration}s, ${srcFps}fps)`);
-
-  // 停掉旧预览
-  if (activePreview || consoleDvrHls?.current || consoleDvrSdk?.current) {
-    const previous = activePreview || consoleDvrHls?.current || consoleDvrSdk.current;
-    await previous.stop('superseded');
-  }
-  if (generation !== consolePreviewGeneration || res.destroyed || getRunningTask()) return res.status(409).end();
-
-  const controller = new AbortController();
-
-  // MJPEG 转码：`-re` 按源帧率节流读取，让输出贴近真实速度——没有它时
-  // ffmpeg 来多少吐多少，而 multipart 到达即显示，NVR 的突发就会变成
-  // 画面忽快忽慢。节流带来的背压由 rtsp-client 的 pauseForBackpressure 承接。
-  // 缩到最宽 1280（视网膜屏上 960 会被放大到糊）；-q:v 4 实测约 110KB/帧，
-  // 满速 12fps 时下行约 10Mbps——局域网够用，公网访问需要下调。
-  const ffmpeg = spawn(ffmpegPath, [
-    '-loglevel', 'error',
-    '-re', '-r', String(srcFps), '-f', 'h264', '-i', 'pipe:0',
-    '-vf', "scale=w='min(1280,iw)':h=-2",
-    '-r', '12',
-    '-c:v', 'mjpeg', '-q:v', '4',
-    '-f', 'mpjpeg', '-',
-  ]);
-
-  let stopped = false, resolveFfmpegClosed, resolvePullClosed;
-  const ffmpegClosed = new Promise(resolve => { resolveFfmpegClosed = resolve; });
-  const pullClosed = new Promise(resolve => { resolvePullClosed = resolve; });
-  const settlement = Promise.all([ffmpegClosed, pullClosed]).then(() => {
-    if (activePreview?.stop === stop) activePreview = null;
-  });
-  const stop = (reason) => {
-    if (stopped) return settlement;
-    stopped = true;
-    controller.abort();
-    try { ffmpeg.kill('SIGKILL'); } catch (_) {}
-    console.log(`[API] Preview stream stopped (${reason})`);
-    return settlement;
-  };
-
-  res.setHeader('Content-Type', 'multipart/x-mixed-replace; boundary=ffmpeg');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'close');
-
-  ffmpeg.stdout.pipe(res);
-  ffmpeg.stderr.on('data', () => {});
-  ffmpeg.stdin.on('error', () => {});
-  ffmpeg.on('error', (err) => {
-    console.error('[API] Preview stream ffmpeg error:', err.message);
-    stop('ffmpeg error');
-    if (!res.headersSent) res.status(500).end();
-    else res.end();
-  });
-  ffmpeg.on('close', () => { resolveFfmpegClosed(); res.end(); stop('ffmpeg closed'); });
-
-  // 1X 实时拉流（fastPull=false：预览就是要按实际速度播放）
-  // idleTimeout 放宽到 20s：`-re` 节流时 socket 会被短暂 pause，10s 容易误判掉线
-  pullRtspRaw({
-    ip, user, pass,
-    path: `/Streaming/tracks/${track}?starttime=${time}&endtime=${endCompact}`,
-    outStream: ffmpeg.stdin,
-    fastPull: false,
-    idleTimeoutMs: 20000,
-    signal: controller.signal,
-  }).catch((err) => {
-    if (!controller.signal.aborted) {
-      console.log('[API] Preview stream pull ended');
-    }
-  }).finally(() => {
-    // 拉流结束（正常/异常）后让 ffmpeg flush 掉缓冲即退出
-    try { ffmpeg.stdin.end(); } catch (_) {}
-    resolvePullClosed();
-  });
-
-  res.on('close', () => stop('client disconnected'));
-  activePreview = { stop };
-});
-
-// 3. SSE Progress Endpoint
-app.get('/api/progress', (req, res) => {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders(); // flush the headers to establish SSE
-
-  const clientId = Date.now();
-  const newClient = { id: clientId, res };
-  sseClients.push(newClient);
-
-  // Keepalive comment every 15s so proxies/browsers don't drop the idle connection
-  const keepalive = setInterval(() => {
-    try { res.write(': keepalive\n\n'); } catch (_) {}
-  }, 15000);
-
-  req.on('close', () => {
-    clearInterval(keepalive);
-    const idx = sseClients.findIndex(c => c.id === clientId); if (idx >= 0) sseClients.splice(idx, 1);
-  });
-});
-
-// 3.5 Active Tasks Status Endpoint
-app.get('/api/status', (req, res) => {
-  // Filter out the controller field — it's an internal AbortController and
-  // not JSON-serializable in any meaningful way for clients.
-  const { devices: credentialDevices } = getAllDevices();
-  const tasks = Array.from(activeTasks.values()).map(({ controller, ...rest }) => {
-    let message = String(rest.message || '');
-    for (const device of credentialDevices) {
-      for (const secret of [device.password, device.username]) {
-        if (secret) message = message.replaceAll(secret, '[已隐藏]');
-      }
-    }
-    return signedMediaTask({ ...rest, message });
-  });
-  res.json({
-    success: true,
-    activeTasks: tasks
-  });
-});
-
-// 3.6 Stop Task Endpoint
-app.post(['/api/export/stop', '/console/api/export/stop'], (req, res) => {
+// Stop Task Endpoint
+app.post('/console/api/export/stop', (req, res) => {
   const { taskId } = req.body || {};
 
   if (!taskId) {
@@ -940,15 +398,14 @@ app.post(['/api/export/stop', '/console/api/export/stop'], (req, res) => {
 function reuseFinishedClip(existing) {
   const taskId = crypto.randomUUID();
   const task = { taskId, cameraJob: true, kind: 'clip', status: 'completed', progress: 100,
-    message: existing.coverage?.hasGaps ? `复用含缺口成片：已跳过 ${existing.coverage.missingSeconds} 秒` : '复用已完成的录像', startTime: Date.now(), progressUrl: `/media-jobs/${taskId}`,
+    message: existing.coverage?.hasGaps ? `复用含缺口成片：已跳过 ${existing.coverage.missingSeconds} 秒` : '复用已完成的录像', startTime: Date.now(),
     filename: existing.filename, source: existing.source, strategy: existing.strategy,
     camera: existing.camera, sourceIdentity: existing.sourceIdentity, start: existing.start, end: existing.end, mode: existing.mode,
     size: existing.size, coverage: existing.coverage, acceptGaps: existing.acceptGaps, artifactUrl: existing.artifactUrl };
   activeTasks.set(taskId, task);
   mediaJobs.save(task);
   setTimeout(() => { if (!exportQueue.owns(taskId)) activeTasks.delete(taskId); }, 5 * 60 * 1000).unref?.();
-  return { ok: true, taskId, operation: 'clip', filename: existing.filename,
-    reused: true, progressUrl: signedMediaTask(task).progressUrl };
+  return { ok: true, taskId, operation: 'clip', filename: existing.filename, reused: true };
 }
 
 function startCameraJob(job, recovered) {
@@ -956,7 +413,7 @@ function startCameraJob(job, recovered) {
   if (recovered?.task.requestKey) job.requestKey = recovered.task.requestKey;
   const running = activeTasks.get(exportQueue.find(job.requestKey)?.taskId);
   if (running) {
-    return { ok: true, taskId: running.taskId, operation: job.kind, status: running.status, queuePosition: running.queuePosition, progressUrl: signedMediaTask(running).progressUrl };
+    return { ok: true, taskId: running.taskId, operation: job.kind, status: running.status, queuePosition: running.queuePosition };
   }
   const reusedFiles = new Map();
   for (const request of recovered ? [] : job.requests || []) {
@@ -975,7 +432,7 @@ function startCameraJob(job, recovered) {
   const taskId = recovered?.task.taskId || crypto.randomUUID(), controller = new AbortController();
   const reservation = { taskId, controller };
   const task = { taskId, cameraJob: true, kind: job.kind, outputFilenames: job.filenames || [job.filename].filter(Boolean), requestKey: job.requestKey, queuedAt: recovered?.task.queuedAt || Date.now(), recovered: Boolean(recovered), files: [], total: job.filenames?.length,
-    progressUrl: `/media-jobs/${taskId}`, camera: job.cameraId, source: job.source, sourceIdentity: job.sourceIdentity, start: job.start, end: job.end, filename: job.filename, status: 'queued', progress: null,
+    camera: job.cameraId, source: job.source, sourceIdentity: job.sourceIdentity, start: job.start, end: job.end, filename: job.filename, status: 'queued', progress: null,
     message: '正在选择视频来源', startTime: Date.now(), controller };
   try { if (!recovered) recoveryStore.admit(task, job.recoveryRequest); }
   catch { return { ok: false, status: 503, error: '无法保存导出请求，请检查数据目录权限或磁盘空间；任务未启动。' }; }
@@ -1045,7 +502,7 @@ function startCameraJob(job, recovered) {
       catch { console.error('媒体临时目录清理失败，请检查文件权限。'); }
     });
   });
-  return { ok: true, taskId, operation: job.kind, status: activeTasks.get(taskId).status, queuePosition: activeTasks.get(taskId).queuePosition, progressUrl: signedMediaTask(activeTasks.get(taskId)).progressUrl };
+  return { ok: true, taskId, operation: job.kind, status: activeTasks.get(taskId).status, queuePosition: activeTasks.get(taskId).queuePosition };
 }
 
 const mediaArchive = createMediaArchive();
@@ -1075,36 +532,6 @@ function cameraJobDependencies() {
     },
   };
 }
-function startCameraOperation(operation, body) {
-  const dependencies = cameraJobDependencies();
-  const job = operation === 'match' ? prepareMatchJob(body, dependencies) : prepareCameraJob(operation, body, dependencies);
-  return startExportTask({ [CAMERA_JOB]: job });
-}
-function signedMediaTask(task) {
-  const { controller, outputAlias, sourceOutput, failureDiagnostics, sdkMetadata, sampleReport, sampleMediaAttempted: _sampleMediaAttempted, sampleResumeAvailable: _sampleResumeAvailable, samplePreflightReport: _samplePreflightReport, ...safe } = task;
-  const diagnostic = dvrRtspFailureDiagnostics(failureDiagnostics);
-  const sampleRequest = task.kind === 'dvr-http-sample' ? recoveryStore.get(task.taskId)?.request : undefined;
-  const sampleMediaAttempted = sampleRequest?.mediaAttempted;
-  const isApprovedSample = task.kind === 'dvr-http-sample' && task.taskId === DVR_HTTP_SAMPLE_TASK_ID;
-  const samplePreflightReport = isApprovedSample ? sanitizeDvrHttpSample(sampleRequest?.preflightAttempt) : undefined;
-  return { ...safe, ...(sanitizeSdkMetadata(sdkMetadata) ? { sdkMetadata: sanitizeSdkMetadata(sdkMetadata) } : {}), sampleResumeAvailable: isApprovedSample && dvrHttpSampleControl.resumeAvailable(task.taskId) === true,
-    ...(samplePreflightReport ? { samplePreflightReport } : {}), ...(typeof sampleMediaAttempted === 'boolean' ? { sampleMediaAttempted } : {}), ...(sanitizeDvrHttpSample(sampleReport) ? { sampleReport: sanitizeDvrHttpSample(sampleReport) } : {}), ...(task.artifactUrl ? { artifactUrl: downloadUrl(task.artifactUrl) } : {}),
-    ...(diagnostic ? { failureDiagnostics: diagnostic } : {}),
-    ...(task.progressUrl ? { progressUrl: signDownload(task.progressUrl, { token: mcpToken, baseUrl: configuredPublicUrl, ttl: DOWNLOAD_LINK_TTL_SECONDS }) } : {}),
-    ...(task.files ? { files: task.files.map(({ outputAlias, sourceOutput, ...file }) => ({ ...file, artifactUrl: downloadUrl(file.artifactUrl) })) } : {}) };
-}
-app.get('/api/media-jobs/:id', (req, res) => {
-  try { res.json({ success: true, task: signedMediaTask(activeTasks.get(req.params.id) || mediaJobs.read(req.params.id)) }); }
-  catch { res.status(404).json({ success: false, error: '任务不存在。' }); }
-});
-app.get('/media-jobs/:id', (req, res) => {
-  try {
-    const task = signedMediaTask(activeTasks.get(req.params.id) || mediaJobs.read(req.params.id));
-    if (req.query.format === 'json') return res.json(task);
-    res.set('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'");
-    res.type('html').send(mediaJobPage());
-  } catch { res.status(404).end(); }
-});
 const uploadQueue = createUploadQueue(downloadsDir, { getConnectionGeneration: () => process.env.HIKCLIP_MANAGED_UPLOADS_ENABLED === '1' ? uploadAccounts.connectionGeneration('bilibili') : undefined });
 const cloud189Queue = createCloud189Queue(downloadsDir, { getConnectionGeneration: () => process.env.HIKCLIP_MANAGED_UPLOADS_ENABLED === '1' ? uploadAccounts.connectionGeneration('cloud189') : undefined });
 const consoleSettingsFile = path.join(path.dirname(getDataFilePath()), 'public-console-settings.json');
@@ -1207,7 +634,7 @@ function consoleCameras() {
 function consoleBootstrap() {
   const dashboard = getDashboardStatus();
   return { success: true, generatedAt: dashboard.generatedAt, configRevision: configSnapshot().revision, passwordManaged: statusPasswordStore.isManaged(), cameras: consoleCameras(), dvrs: consoleDvrDevices(), outputs: consoleOutputs(), uploads: consoleUploadJobs(),
-    tasks: dashboard.tasks, activeTaskCount: dashboard.activeTaskCount, exportActiveTaskCount: dashboard.exportActiveTaskCount, uploadActiveTaskCount: dashboard.uploadActiveTaskCount, settings: readConsoleSettings(), integrations: consoleIntegrations() };
+    tasks: dashboard.tasks, activeTaskCount: dashboard.activeTaskCount, exportActiveTaskCount: dashboard.exportActiveTaskCount, uploadActiveTaskCount: dashboard.uploadActiveTaskCount, settings: readConsoleSettings(), integrations: consoleIntegrations(), preview: { transcode: readPreviewConfig().transcode } };
 }
 const dvrHttpSamplePrivateRoot = path.join(path.dirname(getDataFilePath()), 'dvr-http-sample-private');
 const dvrHttpSampleControl = createDvrHttpSampleControl({ recoveryStore, activeTasks, exportQueue, mediaJobs, getDevice: getConsoleDvr,
@@ -1243,6 +670,8 @@ app.post('/console/api/password', async (req, res) => {
 });
 mountUploadSettings(app, { store: uploadSettingsStore, integrations: consoleIntegrations, cover: () => uploadCover.status(),
   canWrite: () => !exportRecoveryBlocked, onChange: () => managedUploads.reconcile() });
+// 定时计划：scheduler 每分钟重读 schedules.json，修改即时生效
+mountConsoleSchedules(app);
 app.get('/console/api/outputs', (req, res) => {
   try { res.json({ success: true, outputs: consoleOutputs() }); }
   catch { res.status(500).json({ success: false, error: '无法读取成片库。' }); }
@@ -1451,14 +880,20 @@ app.get('/console/api/dvrs/:id/stream', async (req, res, next) => {
     const manager = getConsoleDvrHls(), generation = manager.accept(client, req.query.generation);
     const same = manager.current?.client === client && manager.current.generation === generation;
     const request = same ? consolePreviewGeneration : ++consolePreviewGeneration;
+    // Codec hint comes from the cached ISAPI channel list; never probe with an extra RTSP session.
+    const main = mainDvrChannel(channel); let info;
+    try { info = (await readConsoleDvrChannels(device)).find(item => item.id === main); } catch {}
+    if (controller.signal.aborted || request !== consolePreviewGeneration || getRunningTask()) { if (!res.destroyed) res.status(409).end(); return; }
+    const codec = previewCodecForTracks(info, [main]);
     if ((activePreview || consoleDvrHls?.current || consoleDvrSdk?.current) && !same) { const previous = activePreview || consoleDvrHls?.current || consoleDvrSdk.current; await previous.stop('superseded'); }
-    const session = await manager.begin({ url: dvrRtspUrl(device, mainDvrChannel(channel), { startMs, duration }), duration, client, generation,
+    const session = await manager.begin({ url: dvrRtspUrl(device, main, { startMs, duration }), duration, client, generation,
+      transcode: readPreviewConfig().transcode, codec,
       isCurrent: () => !controller.signal.aborted && request === consolePreviewGeneration && !getRunningTask(),
       onFinish: finished => { if (activePreview === finished) activePreview = null; } });
     if (request !== consolePreviewGeneration || controller.signal.aborted || getRunningTask()) { await session.stop('superseded'); if (!res.destroyed) res.status(409).end(); return; }
     activePreview = session;
     await session.wait(controller.signal);
-    if (!controller.signal.aborted && !res.destroyed && request === consolePreviewGeneration) res.set('Cache-Control', 'private, no-store').redirect(302, `../../dvr-preview/${session.id}/index.m3u8`);
+    if (!controller.signal.aborted && !res.destroyed && request === consolePreviewGeneration) res.set('Cache-Control', 'private, no-store').set('X-Hikclip-Source-Codec', codec).redirect(302, `../../dvr-preview/${session.id}/index.m3u8`);
   } catch (error) {
     if (!controller.signal.aborted && !res.destroyed) res.status([400, 409, 502, 503, 504].includes(error.status) ? error.status : 502).json({ success: false, error: error.status ? error.message : '无法准备 DVR HLS 兼容预览。' });
   } finally { res.removeListener('close', disconnected); }
@@ -1522,10 +957,19 @@ app.get('/console/api/dvrs/:id/stream', async (req, res) => {
   }
   const format = String(req.query.format || 'fmp4');
   if (!['fmp4', 'compat'].includes(format)) return res.status(400).json({ success: false, error: '无效的预览格式。' });
+  const { transcode } = readPreviewConfig();
+  if (format === 'compat' && !transcode) return res.status(400).json({ success: false, error: PREVIEW_TRANSCODE_DISABLED_MESSAGE, code: 'BAD_REQUEST' });
   const request = ++consolePreviewGeneration;
+  // Codec hint comes from the cached ISAPI channel list; never probe with an extra RTSP session.
+  const main = mainDvrChannel(channel); let info;
+  try { info = (await readConsoleDvrChannels(device)).find(item => item.id === main); } catch {}
+  if (res.destroyed) return;
+  if (request !== consolePreviewGeneration || getRunningTask()) return res.status(409).end();
+  const codec = previewCodecForTracks(info, [main]);
   if (activePreview || consoleDvrHls?.current || consoleDvrSdk?.current) { const previous = activePreview || consoleDvrHls?.current || consoleDvrSdk.current; await previous.stop('superseded'); }
   if (request !== consolePreviewGeneration || res.destroyed || getRunningTask()) return res.status(409).end();
-  const session = consoleDvrPreview({ res, urls: [dvrRtspUrl(device, mainDvrChannel(channel), { startMs, duration })], duration, format,
+  res.set('X-Hikclip-Source-Codec', codec);
+  const session = consoleDvrPreview({ res, urls: [dvrRtspUrl(device, main, { startMs, duration })], duration, format, transcode, codec,
     onFinish: finished => { if (activePreview === finished) activePreview = null; } });
   if (!session.finished) activePreview = session;
 });
@@ -1545,20 +989,20 @@ app.get('/console/api/dvrs/:id/live', preparationGuard, async (req, res, next) =
     const manager = getConsoleDvrHls(), generation = manager.accept(client, req.query.generation);
     const same = manager.current?.client === client && manager.current.generation === generation;
     const request = same ? consolePreviewGeneration : ++consolePreviewGeneration;
-    const main = mainDvrChannel(channel); let sub;
-    if (req.query.stream !== 'main') {
-      try { sub = (await readConsoleDvrChannels(device)).find(item => item.id === main)?.substreamId; } catch {}
-    }
+    const main = mainDvrChannel(channel); let sub, info;
+    try { info = (await readConsoleDvrChannels(device)).find(item => item.id === main); } catch {}
+    if (req.query.stream !== 'main') sub = info?.substreamId;
     if (controller.signal.aborted || request !== consolePreviewGeneration || getRunningTask()) { if (!res.destroyed) res.status(409).end(); return; }
     if ((activePreview || consoleDvrHls?.current || consoleDvrSdk?.current) && !same) { const previous = activePreview || consoleDvrHls?.current || consoleDvrSdk.current; await previous.stop('superseded'); }
-    const urls = [...new Set([sub, main].filter(Boolean))].map(track => dvrRtspUrl(device, track, { live: true }));
-    const session = await manager.begin({ urls, duration, live: true, client, generation,
+    const tracks = [...new Set([sub, main].filter(Boolean))], codec = previewCodecForTracks(info, tracks);
+    const urls = tracks.map(track => dvrRtspUrl(device, track, { live: true }));
+    const session = await manager.begin({ urls, duration, live: true, client, generation, transcode: readPreviewConfig().transcode, codec,
       isCurrent: () => request === consolePreviewGeneration && !getRunningTask(),
       onFinish: finished => { if (activePreview === finished) activePreview = null; } });
     if (request !== consolePreviewGeneration || getRunningTask()) { await session.stop('superseded'); if (!res.destroyed) res.status(409).end(); return; }
     activePreview = session;
     await session.wait(controller.signal);
-    if (!controller.signal.aborted && !res.destroyed && request === consolePreviewGeneration) res.set('Cache-Control', 'private, no-store').redirect(302, `../../dvr-preview/${session.id}/index.m3u8`);
+    if (!controller.signal.aborted && !res.destroyed && request === consolePreviewGeneration) res.set('Cache-Control', 'private, no-store').set('X-Hikclip-Source-Codec', codec).redirect(302, `../../dvr-preview/${session.id}/index.m3u8`);
   } catch (error) {
     if (!controller.signal.aborted && !res.destroyed) res.status([400, 409, 502, 503, 504].includes(error.status) ? error.status : 502).json({ success: false, error: error.status ? error.message : '无法准备 DVR HLS 兼容预览。' });
   } finally { res.removeListener('close', disconnected); }
@@ -1569,16 +1013,20 @@ app.get('/console/api/dvrs/:id/live', preparationGuard, async (req, res) => {
   const device = getConsoleDvr(req.params.id), channel = String(req.query.channel || ''), format = String(req.query.format || 'fmp4');
   if (!device) return res.status(404).json({ success: false, error: '录像机不存在。' });
   if (!CHANNEL_PATTERN.test(channel) || Number(channel) < 1 || !['fmp4', 'compat'].includes(format)) return res.status(400).json({ success: false, error: '镜头或预览格式无效。' });
+  const { transcode } = readPreviewConfig();
+  if (format === 'compat' && !transcode) return res.status(400).json({ success: false, error: PREVIEW_TRANSCODE_DISABLED_MESSAGE, code: 'BAD_REQUEST' });
   const generation = ++consolePreviewGeneration;
   const main = mainDvrChannel(channel);
-  let sub = null;
-  try { sub = (await readConsoleDvrChannels(device)).find(item => item.id === main)?.substreamId; } catch {}
+  let info;
+  try { info = (await readConsoleDvrChannels(device)).find(item => item.id === main); } catch {}
   if (res.destroyed) return;
   if (generation !== consolePreviewGeneration) return res.status(409).json({ success: false, error: '预览已切换。' });
-  const urls = [...new Set([req.query.stream !== 'main' && sub, main].filter(Boolean))].map(track => dvrRtspUrl(device, track, { live: true }));
+  const tracks = [...new Set([req.query.stream !== 'main' && info?.substreamId, main].filter(Boolean))], codec = previewCodecForTracks(info, tracks);
+  const urls = tracks.map(track => dvrRtspUrl(device, track, { live: true }));
   if (activePreview || consoleDvrHls?.current || consoleDvrSdk?.current) { const previous = activePreview || consoleDvrHls?.current || consoleDvrSdk.current; await previous.stop('superseded'); }
   if (generation !== consolePreviewGeneration || res.destroyed || getRunningTask()) return res.status(409).end();
-  const session = consoleDvrPreview({ res, urls, duration: 600, format,
+  res.set('X-Hikclip-Source-Codec', codec);
+  const session = consoleDvrPreview({ res, urls, duration: 600, format, transcode, codec,
     onFinish: finished => { if (activePreview === finished) activePreview = null; } });
   if (!session.finished) activePreview = session;
 });
@@ -1640,39 +1088,6 @@ function getDashboardStatus() {
   return { generatedAt: new Date().toISOString(), tasks, activeTaskCount: exportActiveTaskCount + uploadActiveTaskCount, exportActiveTaskCount, uploadActiveTaskCount, uploads: consoleUploadJobs(), settings: readConsoleSettings(),
     integrations: consoleIntegrations() };
 }
-app.post('/api/bilibili/prepare', (req, res) => {
-  try {
-    if (!consoleIntegrations().bilibiliEnabled) throw new Error('服务器投稿 worker、程序、登录文件或封面尚未就绪；登录文件存在不代表账号有效。');
-    if (getInProgressOutputFilenames().has(req.body?.filename)) throw new Error('视频尚未完成。');
-    res.json({ success: true, job: uploadQueue.prepare({ ...req.body, tid: 249, tags: ['足球'], onlySelf: true }) });
-  } catch (error) { res.status(400).json({ success: false, error: error.message }); }
-});
-app.post('/api/bilibili/submit', (req, res) => {
-  try {
-    if (!consoleIntegrations().bilibiliEnabled) return res.status(400).json({ success: false, error: '服务器投稿 worker、程序、登录文件或封面尚未就绪；登录文件存在不代表账号有效。' });
-    res.json({ success: true, job: uploadQueue.submit(req.body?.id, req.body?.confirmed) });
-  }
-  catch { res.status(400).json({ success: false, error: '投稿任务无效或尚未确认。' }); }
-});
-app.get('/api/bilibili/status/:id', (req, res) => {
-  try { res.json({ success: true, job: uploadQueue.get(req.params.id) }); }
-  catch { res.status(404).json({ success: false, error: '投稿任务不存在。' }); }
-});
-app.get('/api/cameras', async (req, res) => {
-  try { await mediaChannelDiscovery.refresh(); res.json({ success: true, cameras: listCameras() }); }
-  catch { res.status(500).json({ success: false, error: '摄像头配置无效，请检查 cameras.json。' }); }
-});
-for (const operation of ['clip', 'snapshot', 'timeline', 'match']) {
-  app.post(`/api/cameras/${operation}`, (req, res) => {
-    try {
-      const result = startCameraOperation(operation, req.body);
-      res.status(result.ok ? 202 : result.status).json({ ...result, success: result.ok });
-    } catch (error) {
-      res.status(400).json({ success: false, error: error.message });
-    }
-  });
-}
-
 function startExportTask(options) {
   if (exportRecoveryBlocked) return { ok: false, status: 503, error: exportRecoveryBlocked };
   if (options[CAMERA_JOB]) return startCameraJob(options[CAMERA_JOB], options[RECOVERED_TASK]);
@@ -1715,7 +1130,7 @@ function startExportTask(options) {
     return { ok: false, status: 400, error: '结束时间不能晚于当前时间，请重新选择时间范围' };
   }
 
-  // 旧 MCP export_clip 和 Web 导出也先查已完成的同区间录像，避免重复拉取数小时。
+  // 直接导出（定时任务等）也先查已完成的同区间录像，避免重复拉取数小时。
   if (!reservation && !options[RECOVERED_TASK]) {
     try {
       const mapped = cameraCatalog().filter(camera => camera.deviceId).map(camera => ({ camera, device: getDeviceById(camera.deviceId) })).find(({ camera, device }) =>
@@ -1841,7 +1256,7 @@ function startExportTask(options) {
 
     const controller = reservation?.controller || new AbortController();
 
-    // Register the task in activeTasks immediately so /api/export/stop can
+    // Register the task in activeTasks immediately so /console/api/export/stop can
     // find it before the pipeline broadcasts its first progress update.
     // broadcastProgress() preserves this controller across status updates and
     // clears it on completed/error.
@@ -1877,7 +1292,7 @@ function startExportTask(options) {
       })
       .catch((err) => {
         // AbortError is expected when the user clicks stop — don't log it
-        // as an unexpected failure. The /api/export/stop handler has already
+        // as an unexpected failure. The /console/api/export/stop handler has already
         // broadcast the "任务已停止" message.
         if (err.name === 'AbortError' || controller.signal.aborted) {
           console.log(`[${taskId}] MP4 download pipeline aborted by user`);
@@ -1892,247 +1307,8 @@ function startExportTask(options) {
   return result;
 }
 
-app.post('/api/export', (req, res) => {
-  const result = startExportTask(req.body || {});
-
-  if (!result.ok) {
-    return res.status(result.status).json({
-      success: false,
-      error: result.error,
-      // 409 时带上正在跑的那个任务，前端/MCP 可以直接去查它的进度或停掉它
-      ...(result.taskId ? { runningTaskId: result.taskId } : {}),
-    });
-  }
-
-  res.json({
-    success: true,
-    message: result.reused ? 'Reused completed export' : result.status === 'queued' ? 'Export queued' : 'Export started',
-    filename: result.filename,
-    taskId: result.taskId,
-    method: result.method,
-    status: result.status || activeTasks.get(result.taskId)?.status,
-    queuePosition: result.queuePosition ?? null,
-    reused: result.reused === true,
-  });
-});
-
-// 5. Recordings Search Endpoint
-app.get('/api/recordings', async (req, res) => {
-  const { ip, user, pass, channel, startTime, endTime } = req.query;
-  console.log(`[API] Recordings search: ${ip}, channel ${channel}, from ${startTime} to ${endTime}`);
-
-  if (!ip || !user || !pass || !channel || !startTime || !endTime) {
-    return res.status(400).json({ success: false, error: 'Missing parameters: ip, user, pass, channel, startTime, endTime are required' });
-  }
-
-  try {
-    // Convert compact format to ISO for the search function
-    const isoStartTime = compactToIso(startTime);
-    const isoEndTime = compactToIso(endTime);
-
-    const recordings = await searchRecordings(ip, user, pass, channel, isoStartTime, isoEndTime, req.query.httpPort);
-
-    const totalSize = recordings.reduce((sum, r) => sum + r.size, 0);
-
-    res.json({
-      success: true,
-      recordings: recordings.map(r => ({
-        startTime: r.startTime,
-        endTime: r.endTime,
-        size: r.size,
-      })),
-      totalSize,
-      fileCount: recordings.length,
-    });
-  } catch (error) {
-    console.error('Error searching recordings:', error);
-    // 与 /api/channels 同款错误翻译：超时/认证失败直接告诉用户是什么问题，
-    // 否则前端只会显示一段英文的 curl 报错，用户没法判断是网络还是凭据
-    let errorMsg = error.message;
-    if (error.message.includes('timeout') || error.code === 28) {
-      errorMsg = '连接超时，请检查服务器与录像机之间的网络连通性。';
-    } else if (/(^|\s)401(\s|$)/.test(error.message) || error.message.includes('digest')) {
-      errorMsg = '认证失败，请检查用户名或密码。';
-    }
-    res.status(500).json({ success: false, error: errorMsg });
-  }
-});
-
-// 6. Cache Management Endpoints
-
-// GET /api/cache - List cached .hikraw files
-// GET /api/outputs — 已导出的成品 MP4 列表（新的在前）
-app.get('/api/outputs', (req, res) => {
-  try {
-    const limit = Math.max(1, Math.min(200, parseInt(req.query.limit, 10) || 50));
-    const inProgress = getInProgressOutputFilenames();
-    const files = listOutputFiles(downloadsDir, { limit }).map((f) => ({
-      ...f,
-      url: inProgress.has(f.filename) ? f.url : downloadUrl(f.url),
-      // 导出进行中直写最终路径的半成品：前端显示徽标并禁用删除/重命名
-      inProgress: inProgress.has(f.filename),
-    }));
-    res.json({ success: true, files });
-  } catch (error) {
-    console.error('Error listing outputs:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-// DELETE /api/outputs/:filename — 删除成品 MP4
-app.delete('/api/outputs/:filename', (req, res) => {
-  try {
-    if (outputRenames.isBusy(req.params.filename) || getInProgressOutputFilenames().has(req.params.filename) || uploadQueue.isBusy(req.params.filename) || cloud189Queue.isBusy(req.params.filename)) {
-      return res.status(409).json({ success: false, error: '该文件正在导出或上传中，不能删除' });
-    }
-    const deleted = deleteOutputFile(downloadsDir, req.params.filename);
-    if (!deleted) return res.status(404).json({ success: false, error: '文件不存在' });
-    res.json({ success: true });
-  } catch (error) {
-    res.status(400).json({ success: false, error: error.message });
-  }
-});
-
-// PUT /api/outputs/:filename — 重命名成品 MP4（body: { newName }）
-app.put('/api/outputs/:filename', (req, res) => {
-  try {
-    if (outputRenames.isBusy(req.params.filename) || getInProgressOutputFilenames().has(req.params.filename) || uploadQueue.isBusy(req.params.filename) || cloud189Queue.isBusy(req.params.filename)) {
-      return res.status(409).json({ success: false, error: '该文件正在导出或上传中，不能重命名' });
-    }
-    const newName = req.body?.newName;
-    if (typeof newName !== 'string' || !newName.trim()) {
-      return res.status(400).json({ success: false, error: '缺少 newName' });
-    }
-    const renamed = renameManagedOutput(outputId(req.params.filename), newName.trim());
-    if (!renamed) return res.status(404).json({ success: false, error: '文件不存在' });
-    res.json({ success: true, ...renamed });
-  } catch (error) {
-    // 目标已存在给 409（前端可提示换名字），其余是参数错误
-    const status = ['OUTPUT_EXISTS', 'OUTPUT_BUSY', 'OUTPUT_RENAME_PENDING'].includes(error.code) ? 409 : 400;
-    res.status(status).json({ success: false, error: error.message });
-  }
-});
-
-// GET /api/schedules — 定时导出计划列表（含 lastRun 状态）
-// 文件 data/schedules.json 本来就是接口，这里只是让 Web UI 能读——scheduler
-// 每分钟重读文件，所以 Web UI 改配置也是实时生效，不用重启服务。
-app.get('/api/schedules', (req, res) => {
-  try {
-    res.json({ success: true, schedules: getSchedules() });
-  } catch (error) {
-    console.error('Error listing schedules:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-// PUT /api/schedules/:id — 更新计划字段（enabled / 时段 / runAt / channel / method / retentionDays）
-app.put('/api/schedules/:id', (req, res) => {
-  const fields = req.body || {};
-
-  const CLOCK_PATTERN = /^(\d{1,2}):([0-5]\d)$/;
-  const toMinutes = (v) => {
-    const m = CLOCK_PATTERN.exec(String(v));
-    return m ? Number(m[1]) * 60 + Number(m[2]) : NaN;
-  };
-  for (const key of ['startTime', 'endTime', 'runAt']) {
-    if (fields[key] === undefined) continue;
-    const m = CLOCK_PATTERN.exec(String(fields[key]));
-    // 格式对还不够，25:99 这种「长得像时间但不是时间」的值必须拦掉，
-    // 否则 scheduler 的 isDue 会拿它做比较，计划永远不触发
-    if (!m || Number(m[1]) > 23) {
-      return res.status(400).json({ success: false, error: `${key} 格式应为 HH:MM（0–23:0–59）` });
-    }
-  }
-  // 跨字段校验（只对本次请求同时提供的字段生效）：
-  // 结束必须晚于开始，否则 durationSeconds ≤ 0，scheduler 每次触发都会失败；
-  // 触发点不能在区间结束前——那时录像还没录完，导出必然被「结束时间晚于当前时间」拦下
-  if (fields.startTime !== undefined && fields.endTime !== undefined
-    && toMinutes(fields.endTime) <= toMinutes(fields.startTime)) {
-    return res.status(400).json({ success: false, error: '结束时间必须晚于开始时间' });
-  }
-  if (fields.endTime !== undefined && fields.runAt !== undefined
-    && toMinutes(fields.runAt) < toMinutes(fields.endTime)) {
-    return res.status(400).json({ success: false, error: '触发时间应不早于结束时间（否则触发时录像还没录完）' });
-  }
-  if (fields.enabled !== undefined && typeof fields.enabled !== 'boolean') {
-    return res.status(400).json({ success: false, error: 'enabled 必须是布尔值' });
-  }
-  if (fields.channel !== undefined && fields.channel !== null
-    && !/^\d{1,8}$/.test(String(fields.channel))) {
-    return res.status(400).json({ success: false, error: 'channel 格式不正确' });
-  }
-  if (fields.retentionDays !== undefined
-    && (!Number.isInteger(fields.retentionDays) || fields.retentionDays < 1 || fields.retentionDays > 365)) {
-    return res.status(400).json({ success: false, error: 'retentionDays 必须是 1–365 的整数' });
-  }
-  if (fields.method !== undefined && !['auto', 'rtspclip', 'mp4download'].includes(fields.method)) {
-    return res.status(400).json({ success: false, error: 'method 可选 auto / rtspclip / mp4download' });
-  }
-
-  try {
-    const updated = updateSchedule(req.params.id, fields);
-    if (!updated) return res.status(404).json({ success: false, error: '计划不存在' });
-    res.json({ success: true, schedule: updated });
-  } catch (error) {
-    console.error('Error updating schedule:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-app.get('/api/cache', (req, res) => {
-  console.log('[API] Cache list request');
-
-  try {
-    const files = listDvrCache(downloadsDir).map(({ filename, relativePath, size, complete }) => {
-      // Parse filename: ch{channel}_{startTime}_{endTime}.hikraw
-      let channel = '';
-      let startTime = '';
-      let endTime = '';
-      const match = filename.match(/^(?:dvr[a-f0-9]{24}_)?ch(\w+)_(\d{8}T\d{6}Z)_(\d{8}T\d{6}Z)\.hikraw$/);
-      if (match) {
-        channel = match[1];
-        startTime = compactToIso(match[2]);
-        endTime = compactToIso(match[3]);
-      }
-
-      return {
-        filename,
-        relativePath,
-        size,
-        channel,
-        startTime,
-        endTime,
-        complete,
-      };
-    });
-
-    const totalSize = files.reduce((sum, f) => sum + f.size, 0);
-
-    res.json({ success: true, files, totalSize });
-  } catch (error) {
-    console.error('Error listing cache:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
-
-// DELETE /api/cache - Clear cached .hikraw files
-app.delete('/api/cache', (req, res) => {
-  try {
-    const runningTask = getRunningTask();
-    if (runningTask) return res.status(409).json({ success: false, error: '导出任务正在运行，等任务结束后再清理缓存。' });
-    const { deletedCount, deletedSize } = cleanCompletedDvrCache(downloadsDir);
-    console.log(`[API] Cache delete request: ${deletedCount} completed files`);
-    res.json({
-      success: true,
-      deletedCount,
-      deletedSize,
-      message: `已删除 ${deletedCount} 个完整缓存，释放 ${Math.round(deletedSize / 1024 / 1024)} MB；未完成分片已保留`,
-    });
-  } catch (error) {
-    console.error('Error deleting cache:', error);
-    res.status(500).json({ success: false, error: error.message });
-  }
-});
+// Must stay after every module-level Console_API registration.
+app.use(errorHandler);
 
 const httpConfig = listenerConfig();
 
@@ -2237,27 +1413,8 @@ function startScheduler() {
   return scheduler;
 }
 
-/**
- * 挂上 MCP 的 HTTP 传输。给没法执行本地命令的客户端用（网页版、手机、别人的电脑）；
- * 能跑本地命令的仍然推荐 stdio（`server.js mcp`）。
- *
- * 工具处理器走的是同一个 hikclip-client，只不过 baseUrl 指回自己。多一跳环回 HTTP
- * 看着绕，但换来的是 HTTP 和 stdio 两条路共用一份代码，不会出现「网页版能用、
- * 命令行不能用」这种只在某一条路上才复现的问题。环回开销可以忽略。
- */
-function mountMcpEndpoint(port) {
-  const client = createHikclipClient({ baseUrl: `http://127.0.0.1:${port}` });
-  const dispatcher = createHikclipDispatcher(client, {
-    log: (msg) => console.log(`  [mcp-http] ${msg}`),
-    oauth: Boolean(cameraOAuth),
-  });
-  return mountMcpHttp(app, dispatcher, '/mcp', { token: mcpToken, publicBaseUrl: configuredPublicUrl,
-    verifyAccess: cameraOAuth?.verifyAccess,
-    resourceMetadata: cameraOAuth ? `${configuredPublicUrl}/.well-known/oauth-protected-resource` : undefined });
-}
-
 function startServer(port, attemptsLeft) {
-  const server = app.listen(port, httpConfig.host);
+  const server = localApp.listen(port, httpConfig.host);
 
   server.once('listening', async () => {
     writeRuntimeFile({ port });
@@ -2274,24 +1431,19 @@ function startServer(port, attemptsLeft) {
     console.log(`  下载目录: ${downloadsDir}`);
     console.log('');
 
-    const mcpPath = mountMcpEndpoint(port);
     if (publicPort !== null) {
-      const gateway = createPublicGateway(app, { token: mcpToken, baseUrl: configuredPublicUrl, statusPasswordHash, statusPasswordStore, statusSessionSeconds, getStatus: getDashboardStatus,
-        onSessionEnd: sessionId => uploadAccounts.cancelSession(sessionId),
-        oauth: cameraOAuth ? { verifyAccess: cameraOAuth.verifyAccess, paths: new Set([
-          '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/mcp',
-          '/.well-known/oauth-authorization-server', '/oauth/register', '/oauth/authorize', '/oauth/token',
-        ]) } : undefined });
+      const gateway = createConsoleGateway(app, { secret: gatewaySecret, baseUrl: gatewayConfig.baseUrl, statusPasswordHash, statusPasswordStore, statusSessionSeconds, getStatus: getDashboardStatus,
+        onSessionEnd: sessionId => uploadAccounts.cancelSession(sessionId) });
       const publicServer = gateway.listen(publicPort, process.env.HIKCLIP_PUBLIC_BIND || '127.0.0.1');
       publicServer.on('error', () => {
         console.error('公网入口启动失败，请检查端口是否占用。');
         server.close();
         process.exit(1);
       });
-      console.log(`  公网受限入口: ${configuredPublicUrl}/mcp`);
+      console.log(`  控制台网关: ${gatewayConfig.baseUrl}`);
+    } else {
+      console.log('  控制台未启用：需配置 HIKCLIP_PUBLIC_PORT');
     }
-    console.log(`  MCP (HTTP): http://localhost:${port}${mcpPath}`);
-    console.log(`  MCP (stdio): node server.js mcp`);
     console.log('');
 
     await mediaChannelDiscovery.refresh();
@@ -2317,16 +1469,10 @@ function startServer(port, attemptsLeft) {
 // `<入口> service <命令>` 走后台服务管理，不启服务器（便携包/SEA 也是靠这条路）
 if (process.argv[2] === 'service') {
   runServiceCli(process.argv.slice(3)).then((code) => process.exit(code));
-} else if (process.argv[2] === 'mcp') {
-  // `<入口> mcp` 起 stdio MCP 服务，同样不启 HTTP 服务器——它是常驻服务的客户端，
-  // 不是第二个服务端。stdout 归协议独占，所以这条路上不能有任何 console.log。
-  runMcpServer()
-    .then(() => process.exit(0))
-    .catch((err) => {
-      process.stderr.write(`[hikclip-mcp] 启动失败：${err.message}\n`);
-      process.exit(1);
-    });
 } else {
+  // `<入口> mcp` 已在首个 import（lib/retired-mcp-entry.js）处以退出码 2 结束，到不了这里。
+  const retiredNotice = retiredMcpEnvNotice();
+  if (retiredNotice) process.stderr.write(`${retiredNotice}\n`);
   registerRuntimeCleanup();
   startServer(httpConfig.port, httpConfig.attempts);
 }

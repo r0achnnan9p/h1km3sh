@@ -46,12 +46,13 @@ test('worker observation is freshness bounded, strict boolean and sanitized; coo
 test('settings API requires owner cookie, same Origin and session CSRF; local direct access denied', async t => {
   const { default: express } = await import('express');
   const { mountUploadSettings } = await import('../lib/console-upload-settings.js');
-  const { createPublicGateway, createStatusPasswordHash } = await import('../lib/mcp-security.js');
+  const { createConsoleGateway } = await import('../lib/console-gateway.js');
+  const { createStatusPasswordHash } = await import('../lib/gateway-security.js');
   const app = express(); app.use(express.json());
   const dir = fixture(t), store = createUploadSettingsStore(path.join(dir, 'settings.json'));
   mountUploadSettings(app, { store, integrations: () => ({ webLoginSupported: false }) });
   const origin = 'https://owner.example';
-  const gateway = createPublicGateway(app, { token: 'a-test-token-at-least-32-characters-long', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password') });
+  const gateway = createConsoleGateway(app, { secret: 'a-test-token-at-least-32-characters-long', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password') });
   const server = gateway.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;

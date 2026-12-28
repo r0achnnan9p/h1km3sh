@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration } from '../public/ui-primitives.js';
+import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, SIZE_CLASSES, SCROLL_EDGE_SELECTOR, syncScrollEdge, setupScrollEdgeEffects } from '../public/ui-primitives.js';
 class Element {
   children = []; attributes = {}; listeners = {};
   append(...nodes) { this.children.push(...nodes); }
@@ -59,4 +59,70 @@ test('brand, favicon, Apple touch and PWA manifest share the selected v2 icon', 
 
 test('clip durations omit zero units while retaining seconds and hours precisely', () => {
   for (const [ms, text] of [[10000, '10秒'], [60000, '1分'], [65000, '1分5秒'], [3600000, '1小时'], [3610000, '1小时10秒'], [3661000, '1小时1分1秒']]) assert.equal(formatClipDuration(ms), text);
+});
+
+test('SIZE_CLASSES align across JS and CSS without legacy precision-layout or obsolete breakpoints', async () => {
+  const fs = await import('node:fs');
+  const { statusDashboardPage } = await import('../lib/status-dashboard.js');
+  const css = fs.readFileSync(new URL('../public/console.css', import.meta.url), 'utf8');
+  const consoleJs = fs.readFileSync(new URL('../public/console.js', import.meta.url), 'utf8');
+  const touchJs = fs.readFileSync(new URL('../public/touch-controls.js', import.meta.url), 'utf8');
+  for (const query of Object.values(SIZE_CLASSES)) assert.ok(css.includes(`@media ${query}`), `CSS defines ${query}`);
+  assert.ok(css.includes('@media (min-width: 1024px) and (max-height: 540px)'), 'CSS defines Regular W x Compact H');
+  for (const token of ['--layout-margin:', '--layout-gap:', '--readable-max-width:', '--control-edge-inset:']) {
+    assert.ok(css.includes(token), `Layout Guide token ${token}`);
+  }
+  assert.doesNotMatch(css, /@media\s*\([^)]*(?:1200px|960px|961px|760px|640px)/);
+  assert.doesNotMatch(css, /precision-layout/);
+  assert.doesNotMatch(statusDashboardPage(), /precision-layout/);
+  assert.doesNotMatch(consoleJs + touchJs, /matchMedia(?:\?\.)?\(['"](?:[^'"]*(?:1023|1024|600|568))[^'"]*['"]\)/);
+});
+
+test('Dynamic Type typography scale replaces fixed px font-size and line-height across CSS', async () => {
+  const fs = await import('node:fs');
+  const consoleCss = fs.readFileSync(new URL('../public/console.css', import.meta.url), 'utf8');
+  const touchCss = fs.readFileSync(new URL('../public/touch-controls.css', import.meta.url), 'utf8');
+  for (const token of ['--text-caption-2:', '--text-caption:', '--text-footnote:', '--text-body:', '--text-callout:', '--text-headline:', '--text-input:', '--text-subhead-lg:', '--text-title-3:', '--text-title-2:', '--text-title-1:', '--text-large-title:', '--text-scrub:']) {
+    assert.ok(consoleCss.includes(token), `Dynamic Type token ${token}`);
+  }
+  const withoutRoot = (consoleCss + '\n' + touchCss).replace(/\/\*[\s\S]*?\*\//g, '').replace(/:root\s*\{[^}]*\}/, '');
+  assert.doesNotMatch(withoutRoot, /font-size:\s*\d+px/, 'no fixed px font-size outside :root');
+  assert.doesNotMatch(withoutRoot, /line-height:\s*\d+px/, 'no fixed px line-height');
+  assert.doesNotMatch(withoutRoot, /\bfont:\s*[^;{}]*\d+px/, 'no fixed px font shorthand');
+});
+
+test('Scroll Edge Effect activates only when content overflows each edge and honors reduced transparency', async () => {
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../public/console.css', import.meta.url), 'utf8');
+  const box = { clientHeight: 200, scrollHeight: 180, scrollTop: 0, dataset: {}, matches: s => s === SCROLL_EDGE_SELECTOR };
+  syncScrollEdge(box);
+  assert.deepEqual(box.dataset, {}, 'non-overflowing content has no edge fade');
+  box.scrollHeight = 600; syncScrollEdge(box);
+  assert.deepEqual(box.dataset, { scrollBottom: 'true' }, 'at top only bottom edge fades');
+  box.scrollTop = 120; syncScrollEdge(box);
+  assert.deepEqual(box.dataset, { scrollTop: 'true', scrollBottom: 'true' }, 'mid-scroll fades both edges');
+  box.scrollTop = 400; syncScrollEdge(box);
+  assert.deepEqual(box.dataset, { scrollTop: 'true' }, 'at bottom only top edge fades so last actions remain crisp');
+
+  let onScroll = null;
+  const doc = {
+    body: {},
+    querySelectorAll: () => [box],
+    addEventListener(type, fn) { if (type === 'scroll') onScroll = fn; },
+    removeEventListener(type, fn) { if (type === 'scroll' && onScroll === fn) onScroll = null; },
+  };
+  box.scrollTop = 0;
+  const controller = setupScrollEdgeEffects({ document: doc, window: {}, MutationObserverImpl: null, ResizeObserverImpl: null });
+  assert.deepEqual(box.dataset, { scrollBottom: 'true' });
+  box.scrollTop = 50; onScroll({ target: box });
+  assert.deepEqual(box.dataset, { scrollTop: 'true', scrollBottom: 'true' });
+  controller.destroy();
+  assert.equal(onScroll, null);
+
+  assert.match(css, /--scroll-edge-top:/);
+  assert.match(css, /--scroll-edge-bottom:/);
+  assert.match(css, /--scroll-edge-both:/);
+  const reduced = css.slice(css.lastIndexOf('@media (prefers-reduced-transparency: reduce)'));
+  assert.match(reduced, /mask-image:\s*none/);
+  assert.doesNotMatch(css, /#view-replay[^{]*mask-image|player-wrap[^{]*mask-image/, 'live video stage never receives scroll-edge masks');
 });

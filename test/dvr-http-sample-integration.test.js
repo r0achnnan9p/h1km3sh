@@ -10,8 +10,10 @@ import crypto from 'node:crypto';
 import vm from 'node:vm';
 import { createExportQueue } from '../lib/export-queue.js';
 import { mountDvrHttpSample, DVR_HTTP_SAMPLE_TASK_ID } from '../lib/dvr-http-sample-control.js';
-import { CONSOLE_CONFIG_OWNER, consoleConfigJsonError } from '../lib/console-config.js';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
+import { CONSOLE_CONFIG_OWNER } from '../lib/console-config.js';
+import { errorHandler as consoleConfigJsonError } from '../lib/api-errors.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 import { createExportRecoveryStore } from '../lib/export-recovery.js';
 import { createMediaJobStore } from '../lib/media-job-store.js';
 import { sanitizeDvrHttpSample } from '../lib/dvr-http-sample.js';
@@ -27,7 +29,7 @@ test('sample action retains active owner, Origin, CSRF, preparation and recovery
  mountDvrHttpSample(app,{control:{start:source=>{calls++;assert.equal(source,id);return {ok:true,taskId:DVR_HTTP_SAMPLE_TASK_ID,status:'queued'};},resume:sampleId=>{resumes++;assert.equal(sampleId,DVR_HTTP_SAMPLE_TASK_ID);return {ok:true,taskId:DVR_HTTP_SAMPLE_TASK_ID};}},preparationOnly:()=>preparation,canWrite:()=>ready});
  app.get('/console/api/settings',(req,res)=>res.json({csrfToken:req[CONSOLE_CONFIG_OWNER].csrfToken}));
  const origin='https://owner.example';
- const server=createPublicGateway(app,{token:'test-token-abcdefghijklmnopqrstuvwxyz',baseUrl:origin,statusPasswordHash:createStatusPasswordHash('test-password')}).listen(0,'127.0.0.1');
+ const server=createConsoleGateway(app,{secret:'test-token-abcdefghijklmnopqrstuvwxyz',baseUrl:origin,statusPasswordHash:createStatusPasswordHash('test-password')}).listen(0,'127.0.0.1');
  await new Promise(r=>server.once('listening',r));t.after(()=>{server.closeAllConnections();server.close();});
  const base=`http://127.0.0.1:${server.address().port}`;
  const login=await fetch(base+'/status/login',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({password:'test-password'})});
@@ -95,7 +97,7 @@ test('actual sample settlement preserves report and never claims cleanup success
  }
 });
 
-test('dashboard and signed task expose only the existing durable checkpoint without writing or restarting work', t=>{
+test('dashboard exposes only the existing durable checkpoint without writing or restarting work', t=>{
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'sample-checkpoint-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  const recoveryStore=createExportRecoveryStore(path.join(root,'queue'));
  const task={taskId:crypto.randomUUID(),kind:'dvr-http-sample',source:'hikvision',status:'completed',queuedAt:1,sampleMediaAttempted:secret};
@@ -105,13 +107,12 @@ test('dashboard and signed task expose only the existing durable checkpoint with
  const context=vm.createContext({sanitizeSdkMetadata, recoveryStore,activeTasks:new Map([[task.taskId,task]]),exportQueue:{owns:()=>false},
   getAllDevices:()=>({devices:[]}),consoleUploadJobs:()=>[],uploadQueue:{activeCount:()=>0},cloud189Queue:{activeCount:()=>0},readConsoleSettings:()=>({}),consoleIntegrations:()=>({}),
   dvrRtspFailureDiagnostics:()=>undefined,dvrHttpSampleControl:{available:()=>false,resumeAvailable:()=>false},sanitizeDvrHttpSample,DVR_HTTP_SAMPLE_TASK_ID});
- vm.runInContext(`${slice('function getDashboardStatus()',"app.post('/api/bilibili/prepare'")}
- ${slice('function signedMediaTask(',"app.get('/api/media-jobs/:id'")}
- globalThis.project={getDashboardStatus,signedMediaTask};`,context);
+ vm.runInContext(`${slice('function getDashboardStatus()','function startExportTask(')}
+ globalThis.project={getDashboardStatus};`,context);
  for(const value of [false,true,undefined,secret]) {
   recoveryStore.request(task.taskId,{type:'dvr-http-sample',mediaAttempted:value});
   const file=path.join(root,'queue',task.taskId+'.json'),before=fs.readFileSync(file,'utf8');
-  for(const actual of [context.project.getDashboardStatus().tasks[0],context.project.signedMediaTask(task)]) {
+  for(const actual of [context.project.getDashboardStatus().tasks[0]]) {
    assert.equal(actual.sampleMediaAttempted,typeof value==='boolean'?value:undefined);safe(actual);
   }
   assert.equal(fs.readFileSync(file,'utf8'),before);
@@ -125,10 +126,9 @@ function projectionHarness(task, recoveryStore, resumeAvailable = () => false) {
  const context=vm.createContext({sanitizeSdkMetadata, recoveryStore,activeTasks:new Map([[task.taskId,task]]),exportQueue:{owns:()=>false},
   getAllDevices:()=>({devices:[]}),consoleUploadJobs:()=>[],uploadQueue:{activeCount:()=>0},cloud189Queue:{activeCount:()=>0},readConsoleSettings:()=>({}),consoleIntegrations:()=>({}),
   dvrRtspFailureDiagnostics:()=>undefined,dvrHttpSampleControl:{available:()=>false,resumeAvailable},sanitizeDvrHttpSample,DVR_HTTP_SAMPLE_TASK_ID});
- vm.runInContext(`${slice('function getDashboardStatus()',"app.post('/api/bilibili/prepare'")}
- ${slice('function signedMediaTask(',"app.get('/api/media-jobs/:id'")}
- globalThis.project={getDashboardStatus,signedMediaTask};`,context);
- return () => [context.project.getDashboardStatus().tasks[0],context.project.signedMediaTask(task)];
+ vm.runInContext(`${slice('function getDashboardStatus()','function startExportTask(')}
+ globalThis.project={getDashboardStatus};`,context);
+ return () => [context.project.getDashboardStatus().tasks[0]];
 }
 
 test('resume projections trust only fixed-task controller booleans and sanitized durable history', t => {
@@ -150,7 +150,7 @@ test('resume projections trust only fixed-task controller booleans and sanitized
    assert.equal(actual.preflightResumeConsumed,undefined);safe(actual);
   }
  }
- assert.equal(calls,20);assert.equal(fs.readFileSync(file,'utf8'),before);
+ assert.equal(calls,10);assert.equal(fs.readFileSync(file,'utf8'),before);
 });
 
 test('non-sample and wrong-ID projections never consult resume or expose fabricated history', () => {

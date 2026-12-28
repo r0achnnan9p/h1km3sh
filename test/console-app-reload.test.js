@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import { statusDashboardPage } from '../lib/status-dashboard.js';
+import { SIZE_CLASSES } from '../public/ui-primitives.js';
 
 const source = fs.readFileSync(new URL('../public/console.js', import.meta.url), 'utf8');
 class Element {
@@ -23,7 +24,7 @@ function harness() {
   const buttons = reloadMarkup.map(() => new Element('button'));
   const $ = id => { if (!controls.has(id)) controls.set(id, new Element()); return controls.get(id); };
   let now = 1800000000000;
-  const context = vm.createContext({ $, Event, URL, Date: { now: () => now++ }, settingsInline: null, activeDialog: null,
+  const context = vm.createContext({ SIZE_CLASSES, $, Event, URL, Date: { now: () => now++ }, settingsInline: null, activeDialog: null,
     location: { href: 'https://example.test/camera/?mode=review&tag=a&tag=b&_reload=old#tasks', replace: url => replaced.push(url) },
     replayHoldButtons: [{ cancel: reason => cancelled.push(reason) }],
     window: { addEventListener() {}, matchMedia: () => ({ matches: true }), innerWidth: 1440 },

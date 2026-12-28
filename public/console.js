@@ -1,6 +1,6 @@
 import { createPrecisionTimeline } from './precision-timeline.js';
 import { createOutputDownload } from './output-download.js';
-import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, createSlidingNavigation } from './ui-primitives.js';
+import { iconSvg, setButtonIcon, createSettingsRow, formatClipDuration, createSlidingNavigation, SIZE_CLASSES, setupScrollEdgeEffects } from './ui-primitives.js';
 import { createUploadAccounts } from './upload-accounts.js';
 import { createOutputPlayers } from './output-player.js';
 import { activeDialog, dismissActiveDialog, createDiscardGuard, openDialog, labelledInput, bindEnterConfirm, normalizeMp4Name, rangeTimeMs, openCalendar, enhanceTimeInput } from './touch-controls.js';
@@ -54,7 +54,7 @@ const shanghai = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', y
 const dateParts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' });
 let toastTimer, clockTimer;
 const outputPlayers = createOutputPlayers({ resolveUrl: appPath, onNotice: notify, onPlay: () => $('replay-player').pause(), onOpen: (file, element) => {
-  if (window.matchMedia('(max-width: 1023px)').matches && element.closest('.output-card')) { openOutputDetails(file); return true; }
+  if (window.matchMedia(SIZE_CLASSES.compactWidth).matches && element.closest('.output-card')) { openOutputDetails(file); return true; }
   return false;
 } });
 const outputCards = new Map();
@@ -219,6 +219,7 @@ async function start(bootstrap = null) {
     setConnection('服务在线');
     const serverTime = Date.parse(bootstrap.generatedAt); if (Number.isFinite(serverTime)) state.serverClockOffset = serverTime - Date.now();
     state.configRevision = bootstrap.configRevision || null;
+    state.previewTranscode = typeof bootstrap.preview?.transcode === 'boolean' ? bootstrap.preview.transcode : null;
     fillDvrDevices(bootstrap.dvrs || []);
     fillCameras(bootstrap.cameras || []);
     state.activeTaskCount = bootstrap.activeTaskCount;
@@ -296,11 +297,12 @@ function navigate(view, updateHistory = true) {
     if (changedView) { window.scrollTo(0, 0); const scrollRoot = document.querySelector('.workspace-main'); if (scrollRoot) scrollRoot.scrollTop = 0; }
     if (typeof slidingNavigation !== 'undefined') slidingNavigation?.sync();
     if (typeof desktopSlidingNavigation !== 'undefined') desktopSlidingNavigation?.sync();
+    if (view !== 'replay' && typeof clearEditorReveal === 'function') clearEditorReveal();
     if (typeof syncReplayControls === 'function') syncReplayControls();
     if (view === 'library') { outputFeed?.resume(); }
     if (view === 'library') refreshOutputs().catch(error => notify(error.message, true));
     if (view === 'tasks') refreshState().catch(() => {});
-    if (view === 'settings' && !settingsInline && window.matchMedia?.('(min-width: 1024px)').matches) {
+    if (view === 'settings' && !settingsInline && window.matchMedia?.(SIZE_CLASSES.regularWidth).matches) {
       openDvrSettings({ focusHeading: false });
     }
     if (view === 'settings') { if (typeof uploadAccounts !== 'undefined') uploadAccounts.refresh().catch(() => {}); loadSettings().catch(() => {}); loadCache().catch(() => {}); loadConsoleConfig().catch(() => {}); }
@@ -322,8 +324,27 @@ function navigate(view, updateHistory = true) {
 document.querySelectorAll('[data-view]').forEach(button => button.addEventListener('click', () => navigate(button.dataset.view)));
 const slidingNavigation = createSlidingNavigation({ nav: document.querySelector('.mobile-nav'), activate: view => navigate(view) });
 const desktopSlidingNavigation = createSlidingNavigation({ nav: document.querySelector('.side-nav'), activate: view => navigate(view), drag: false });
+setupScrollEdgeEffects();
+let editorRevealTimer = null;
+function clearEditorReveal() {
+  if (editorRevealTimer !== null && typeof clearTimeout === 'function') {
+    clearTimeout(editorRevealTimer);
+    editorRevealTimer = null;
+  }
+  $('view-replay')?.classList?.remove?.('editor-reveal');
+}
 function setupReplayControls() {
   const view = $('view-replay'), panel = $('replay-control-panel'), topbar = view.querySelector('.replay-topbar');
+  const stopReveal = event => {
+    if (event && event.animationName !== 'motion-sheet-enter') return;
+    if (typeof clearEditorReveal === 'function') clearEditorReveal();
+    else view.classList?.remove?.('editor-reveal');
+  };
+  panel?.addEventListener?.('animationend', stopReveal);
+  panel?.addEventListener?.('animationcancel', stopReveal);
+  const reducedMotion = typeof window !== 'undefined' ? window.matchMedia?.('(prefers-reduced-motion: reduce)') : null;
+  reducedMotion?.addEventListener?.('change', event => { if (event.matches) stopReveal(); });
+  document.addEventListener?.('visibilitychange', () => { if (document.hidden) stopReveal(); });
   const applyVisibility = visible => {
     view.dataset.chromeIdle = String(!visible);
     for (const node of [panel, topbar]) {
@@ -419,7 +440,7 @@ function syncReplayControls() {
   const active = document.body.dataset.view === 'replay' && !document.hidden;
   const view = $('view-replay');
   const fullscreen = document.fullscreenElement === view || view.classList.contains('replay-expanded');
-  const landscape = window.matchMedia('(orientation: landscape) and (max-height: 540px) and (min-width: 568px) and (max-width: 1023px)').matches;
+  const landscape = window.matchMedia(SIZE_CLASSES.compactLandscape).matches;
   view.dataset.chromeOverlay = String(fullscreen || landscape);
   const context = `${active}:${fullscreen}:${landscape}`;
   if (syncReplayControls.context !== context) { syncReplayControls.context = context; replayControls.reset(); }
@@ -607,11 +628,24 @@ function syncReplayWorkbench() {
   });
   if (view.dataset.editor !== next) {
     view.dataset.editor = next;
-    if (next === 'ready' && view.classList?.remove) {
-      view.classList.remove('editor-reveal');
+    const reduceMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    const shouldReveal = next === 'ready'
+      && view.classList?.remove
+      && view.classList?.contains?.('active') !== false
+      && !reduceMotion
+      && !document.hidden;
+    clearEditorReveal();
+    if (shouldReveal) {
       void view.offsetWidth;
       view.classList.add('editor-reveal');
-    } else view.classList?.remove?.('editor-reveal');
+      const panel = $('replay-control-panel');
+      const anims = panel?.getAnimations?.();
+      if (Array.isArray(anims) && !anims.some(anim => anim.animationName === 'motion-sheet-enter' && anim.playState !== 'finished' && anim.playState !== 'idle')) {
+        clearEditorReveal();
+      } else if (typeof setTimeout === 'function') {
+        editorRevealTimer = setTimeout(clearEditorReveal, 400);
+      }
+    }
   }
   const button = $('replay-empty-action');
   if (!button?.dataset) return;
@@ -788,6 +822,8 @@ async function loadSegments({ preserveRange = false, keepLive = false } = {}) {
   else updatePreviewPlaceholder('这一天没有录像', '');
   const emptyNotice = !state.segments.length && typeof data.notice === 'string' ? data.notice : '';
   if (emptyNotice) $('timeline').querySelector('.timeline-empty').textContent = emptyNotice;
+  // A kept live preview the browser cannot decode must keep its codec notice.
+  if (state.undecodablePreview && state.segments.length) return;
   setPlaybackNotice(emptyNotice || (state.segments.length
     ? ''
     : state.playbackSource === 'mediamtx' ? 'MediaMTX 这一天没有本地录像；切换「海康 DVR 回放」再查。' : '海康 DVR 这一天没有录像；可以换日期或通道。'),
@@ -901,7 +937,7 @@ function clearReplay() {
   stopHlsPreview();
   const video = $('replay-player');
   state.playRequestId++; state.pendingLocalSeek = null; state.previewMode = 'replay';
-  state.previewFailed = false; state.playbackWaiting = false;
+  state.previewFailed = false; state.playbackWaiting = false; state.undecodablePreview = false;
   state.playbackAutoplay = false; state.playbackFormats = []; state.playFormat = ''; state.playBounds = null; state.followPlayback = false;
   video.onerror = null;
   video.muted = true;
@@ -1057,16 +1093,18 @@ function startDvrLive() {
   const requestId = ++state.playRequestId, start = Date.now();
   state.playbackAutoplay = true; state.followPlayback = false;
   state.playBounds = { start, duration: 600, end: start + 600000, camera: state.selectedCamera, date: state.date };
-  state.playbackFormats = prefersStandardMp4() ? ['hls', 'compat'] : ['fmp4', 'compat'];
+  state.playbackFormats = dvrPreviewFormats({ live: true, standardMp4: prefersStandardMp4(), transcode: state.previewTranscode });
   const video = $('replay-player'); video.hidden = false; video.controls = false; video.removeAttribute('controls'); video.playsInline = true;
   video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', ''); $('player-placeholder').hidden = true;
-  updateCursor(); loadPlaybackFormat(requestId, start, 600); syncReplayToggle();
+  updateCursor();
+  if (blockUndecodableDvrPreview(true)) return;
+  loadPlaybackFormat(requestId, start, 600); syncReplayToggle();
 }
 async function playAt(ms, { autoplay = true, segmentOverride = null } = {}) {
   state.mediaLive?.close(); state.mediaLive = null; state.lastFramePending = null;
   $('replay-player').srcObject = null;
   stopHlsPreview();
-  state.previewMode = 'replay'; state.previewFailed = false; state.playbackWaiting = false;
+  state.previewMode = 'replay'; state.previewFailed = false; state.playbackWaiting = false; state.undecodablePreview = false;
   const segment = state.segments.find(item => { const b = segmentBounds(item); return (!segmentOverride || item === segmentOverride) && ms >= b.start && ms < b.end; });
   if (!segment) { clearReplay(); setPlaybackNotice('这个时间点没有录像。', true); return; }
   const requestId = ++state.playRequestId; state.pendingLocalSeek = null;
@@ -1078,8 +1116,11 @@ async function playAt(ms, { autoplay = true, segmentOverride = null } = {}) {
   const video = $('replay-player');
   video.controls = false; video.removeAttribute('controls'); video.playsInline = true;
   video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', '');
-  state.playbackFormats = state.playbackSource === 'dvr' && state.dvrSdkDevices?.[$('dvr-select').value] ? ['sdk'] : state.playbackSource === 'dvr' ? prefersStandardMp4() ? ['hls', 'fmp4', 'compat'] : ['fmp4', 'compat'] : prefersStandardMp4() ? ['mp4', 'fmp4'] : ['fmp4', 'mp4'];
+  state.playbackFormats = state.playbackSource === 'dvr'
+    ? dvrPreviewFormats({ sdk: Boolean(state.dvrSdkDevices?.[$('dvr-select').value]), standardMp4: prefersStandardMp4(), transcode: state.previewTranscode })
+    : prefersStandardMp4() ? ['mp4', 'fmp4'] : ['fmp4', 'mp4'];
   video.pause(); syncReplayToggle();
+  if (state.playbackSource === 'dvr' && blockUndecodableDvrPreview(false)) return;
   loadPlaybackFormat(requestId, start, duration);
 }
 function prefersStandardMp4() {
@@ -1088,10 +1129,79 @@ function prefersStandardMp4() {
   const safari = /Safari\//.test(ua) && !/(Chrome|CriOS|Edg|OPR|FxiOS|Firefox)/.test(ua);
   return ios || safari;
 }
+// DVR preview candidates. `compat` is server-side libx264 and is only offered
+// when bootstrap does not report the transcode fallback as disabled.
+function dvrPreviewFormats({ sdk = false, live = false, standardMp4 = false, transcode = null } = {}) {
+  if (sdk && !live) return ['sdk'];
+  const formats = live ? standardMp4 ? ['hls', 'compat'] : ['fmp4', 'compat'] : standardMp4 ? ['hls', 'fmp4', 'compat'] : ['fmp4', 'compat'];
+  return transcode === false ? formats.filter(format => format !== 'compat') : formats;
+}
+// Mirrors lib/preview-config.js normalizePreviewCodec for ISAPI videoCodecType values.
+function normalizeVideoCodec(value) {
+  const text = typeof value === 'string' ? value.trim().toLowerCase().replace(/[\s._-]/g, '') : '';
+  if (/^(h265|hevc|smarth265)\+?$/.test(text)) return 'hevc';
+  if (/^(h264|avc|smarth264)\+?$/.test(text)) return 'h264';
+  return 'unknown';
+}
+// Same track choice as the server: live tries the substream then the main track;
+// recordings use the main track. Mixed or missing codecs stay unknown.
+function dvrPreviewCodec(channel, live = false) {
+  if (!channel) return 'unknown';
+  const codecs = new Set([...(live && channel.substreamId ? [channel.substreamCodec] : []), channel.codec].map(normalizeVideoCodec));
+  return codecs.size === 1 ? [...codecs][0] : 'unknown';
+}
+function browserDecodesHevc(video, MediaSourceType) {
+  const type = 'video/mp4; codecs="hvc1.1.6.L93.B0"';
+  let native = '', mse = false;
+  try { native = video?.canPlayType?.(type) || ''; } catch {}
+  try { mse = MediaSourceType?.isTypeSupported?.(type) === true; } catch {}
+  return native !== '' || mse;
+}
+// Source-stream HEVC that the browser cannot decode would only occupy an NVR
+// playback session, so it is refused before any preview request.
+function hevcPreviewBlocked({ codec, transcode, decodesHevc }) {
+  return codec === 'hevc' && transcode === false && !decodesHevc;
+}
+function videoCodecLabel(codec) {
+  return codec === 'hevc' ? 'H.265 / HEVC' : codec === 'h264' ? 'H.264' : '编码未知';
+}
+function undecodablePreviewNotice(codec) {
+  return `当前浏览器无法解码该录像（${videoCodecLabel(codec)}），请改用 MediaMTX 回放或直接导出成片。`;
+}
+function selectedDvrChannelInfo() {
+  const deviceId = $('dvr-select')?.value, channel = String($('dvr-channel')?.value || '');
+  return state.dvrChannelCache?.[deviceId]?.data?.channels?.find(item => String(item.id) === channel) || null;
+}
+function blockUndecodableDvrPreview(live) {
+  const codec = dvrPreviewCodec(selectedDvrChannelInfo(), live);
+  if (!hevcPreviewBlocked({ codec, transcode: state.previewTranscode, decodesHevc: browserDecodesHevc($('replay-player'), globalThis.MediaSource) })) return false;
+  state.playbackFormats = []; state.playbackAutoplay = false; state.previewFailed = true; state.undecodablePreview = true;
+  const video = $('replay-player'); video.pause(); video.removeAttribute('src'); video.load();
+  restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
+  setPlaybackNotice(undecodablePreviewNotice(codec), true);
+  return true;
+}
+// Only MEDIA_ERR_DECODE proves the browser cannot decode the stream. Network
+// errors, timeouts and MEDIA_ERR_SRC_NOT_SUPPORTED (also raised for HTTP error
+// responses) do not, so they keep a retryable connection message.
+function sourceStreamFailureNotice(codec, errorCode) {
+  if (errorCode === 3) return undecodablePreviewNotice(codec);
+  return `预览失败，请检查设备连接和网络后重新选择时间。若反复失败，可能是当前浏览器不支持该编码（${videoCodecLabel(codec)}），可改用 MediaMTX 回放或直接导出成片。`;
+}
+// Every source-stream candidate failed: release the server preview, drop the
+// progressive stream and report what is actually known about the failure.
+function failSourceStreamPreview() {
+  const errorCode = $('replay-player').error?.code;
+  stopHlsPreview();
+  const video = $('replay-player'); video.pause(); video.removeAttribute('src'); video.load();
+  state.previewFailed = true; state.playbackAutoplay = false; state.undecodablePreview = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
+  setPlaybackNotice(sourceStreamFailureNotice(dvrPreviewCodec(selectedDvrChannelInfo(), state.previewMode === 'live'), errorCode), true);
+}
 function loadPlaybackFormat(requestId, start, duration) {
   if (requestId !== state.playRequestId) return;
   const format = state.playbackFormats.shift();
   if (!format) {
+    if (state.playbackSource === 'dvr' && state.previewTranscode === false) { failSourceStreamPreview(); return; }
     state.previewFailed = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
     setPlaybackNotice(state.playbackSource === 'dvr'
       ? state.previewMode === 'live' ? '实时预览失败，请检查设备连接或视频解码。' : '未能读取或解码 DVR 录像，请检查所选通道、录像时段和设备连接。'
@@ -1218,6 +1328,7 @@ function handlePlaybackError() {
     loadPlaybackFormat(state.playRequestId, bounds.start, bounds.duration);
     return;
   }
+  if (state.playbackSource === 'dvr' && state.previewTranscode === false) { failSourceStreamPreview(); return; }
   state.previewFailed = true; restoreEmptyStageAfterFailedPicture(); syncReplayToggle();
   setPlaybackNotice(state.playbackSource === 'dvr'
     ? state.previewMode === 'live' ? '实时预览失败，请检查设备连接或视频解码。' : '未能读取或解码 DVR 录像，请检查所选通道、录像时段和设备连接。'
@@ -1866,7 +1977,7 @@ function makeOutputCard(file) {
       const download = createOutputDownload({ file, document, resolveUrl: appPath, openDialog: (...args) => openDialog(...args), onNotice: message => notify(message) });
       actions.append(download.element);
       addOutputIconButton(actions, '更多操作', 'more', () => {
-        if (window.matchMedia?.('(max-width: 1023px)').matches) { openOutputDetails(card.outputFile); return; }
+        if (window.matchMedia?.(SIZE_CLASSES.compactWidth).matches) { openOutputDetails(card.outputFile); return; }
         const current = card.outputFile, sheet = openDialog('成片操作', current.filename);
         addButton(sheet.content, '删除成片', 'danger-button', () => { sheet.close(); confirmAction('删除成片？', `“${current.filename}”将永久删除，无法撤销。`, '永久删除', async () => { await api(`/console/api/outputs/${current.id}`, { method: 'DELETE' }); await refreshOutputs(); notify('成片已删除。'); }); }).disabled = current.busy;
       });
@@ -2020,11 +2131,11 @@ function openTaskPage(kind) {
 function selectTaskTab(upload, focus = false) {
   for (const [name, selected] of [['export', !upload], ['upload', upload]]) {
     const button = $('task-tab-' + name); button.setAttribute('aria-selected', String(selected)); button.tabIndex = selected ? 0 : -1;
-    $('task-' + name + '-panel').hidden = window.matchMedia?.('(min-width: 1024px)').matches ? false : !selected; if (selected && focus) button.focus();
+    $('task-' + name + '-panel').hidden = window.matchMedia?.(SIZE_CLASSES.regularWidth).matches ? false : !selected; if (selected && focus) button.focus();
   }
   const tabHost = $('task-tab-export')?.parentElement;
   if (tabHost?.dataset) tabHost.dataset.activeTab = upload ? 'upload' : 'export';
-  if (window.matchMedia?.('(min-width: 1024px)').matches) { taskFeeds.exports.resume(); taskFeeds.uploads.resume(); }
+  if (window.matchMedia?.(SIZE_CLASSES.regularWidth).matches) { taskFeeds.exports.resume(); taskFeeds.uploads.resume(); }
   else (upload ? taskFeeds.uploads : taskFeeds.exports).resume();
   revealSubmittedTask();
 }
@@ -2315,6 +2426,7 @@ async function refreshState() {
   if (outputVersion === outputRequest) acceptOutputs(data.outputs);
   if (request !== stateRequest) return;
   reconcileDvrHttpSamplePending();
+  if (typeof data.preview?.transcode === 'boolean') state.previewTranscode = data.preview.transcode;
   state.activeTaskCount = data.activeTaskCount; state.exportActiveTaskCount = data.exportActiveTaskCount; state.uploadActiveTaskCount = data.uploadActiveTaskCount; state.tasks = data.tasks || []; state.uploads = data.uploads || []; renderTasks();
   renderSettings(data.settings || {}, data.integrations || {});
   const snapshot = JSON.stringify([state.tasks.map(task => [task.taskId, task.status]), state.uploads.map(task => [task.id, task.status, task.progress])]);
@@ -2809,7 +2921,7 @@ function renderPasswordSettings(sheet) {
 }
 function openSettingsContainer(title, description = '', { key, trackChanges = true, initialDirty = false, focusHeading = true } = {}) {
   const host = $('settings-desktop-detail');
-  if (!window.matchMedia?.('(min-width: 1024px)').matches || !host) return openDialog(title, description, { trackChanges, initialDirty });
+  if (!window.matchMedia?.(SIZE_CLASSES.regularWidth).matches || !host) return openDialog(title, description, { trackChanges, initialDirty });
   if (settingsInline && !settingsInline.requestClose(() => settingsDetails[key]())) return null;
   const dialog = document.createElement('section'); dialog.className = 'settings-inline'; dialog.open = true;
   const row = key ? $(`settings-open-${key}`) : null;

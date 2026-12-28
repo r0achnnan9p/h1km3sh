@@ -1,4 +1,4 @@
-import { iconSvg } from './ui-primitives.js';
+import { iconSvg, SIZE_CLASSES } from './ui-primitives.js';
 // Shared in-page controls. Native dialog supplies focus trapping and inert background;
 // closing is explicit so touching outside a sheet never discards an edit.
 export let activeDialog = null;
@@ -105,7 +105,7 @@ export function openDialog(title, description = '', { trackChanges = true, initi
     dialog.style.removeProperty('--sheet-drag-y');
   };
   head.addEventListener('pointerdown', event => {
-    if (event.pointerType !== 'touch' || !event.isPrimary || closeButton.contains(event.target) || !window.matchMedia('(max-width: 600px)').matches) return;
+    if (event.pointerType !== 'touch' || !event.isPrimary || closeButton.contains(event.target) || !window.matchMedia(SIZE_CLASSES.sheetWidth).matches) return;
     pull = { id: event.pointerId, x: event.clientX, y: event.clientY };
     head.setPointerCapture(event.pointerId);
   });

@@ -56,10 +56,10 @@ test('top padding and bounded pane heights account for the same clearance exactl
   // Replay now derives the remaining height through the flex shell. Subtracting
   // the same safe-area/fade formula again from the child would reintroduce the
   // clipped export row, so the pane must stay shrinkable without its own inset.
-  const replayShell = css.match(/body\.precision-layout\[data-view='replay'\] \.views\s*\{([^}]+)\}/)?.[1];
+  const replayShell = css.match(/body\[data-view='replay'\] \.views\s*\{([^}]+)\}/)?.[1];
   assert.ok(replayShell);
   assert.match(replayShell, /display:\s*flex;\s*flex-direction:\s*column;\s*height:\s*100%;\s*min-height:\s*0/);
-  const replayPadding = css.match(/body\.precision-layout\[data-view='replay'\] \.views\s*\{\s*padding:(calc\(max\(var\(--space-3\)[^;]+);\s*\}/)?.[1];
+  const replayPadding = css.match(/body\[data-view='replay'\] \.views\s*\{\s*padding:(calc\(max\(var\(--space-3\)[^;]+);\s*\}/)?.[1];
   assert.ok(replayPadding);
   assert.equal((replayPadding.match(/--status-bar-blur-gap/g) || []).length, 1);
   assert.match(replayPadding, /^calc\(max\(var\(--space-3\),var\(--safe-top\)\) \+ var\(--status-bar-blur-gap\)\)/);
@@ -67,7 +67,7 @@ test('top padding and bounded pane heights account for the same clearance exactl
   assert.match(css, /--space-3:\s*12px/);
   assert.match(css, /padding-top:calc\(max\(var\(--space-2\),var\(--safe-top\)\) \+ var\(--status-bar-blur-gap\)\)/);
   assert.match(css, /--space-2:\s*8px/);
-  const replayPanes = [...css.matchAll(/\.precision-layout #view-replay\.focus-replay\.active\s*\{([^}]+)\}/g)];
+  const replayPanes = [...css.matchAll(/#view-replay\.focus-replay\.active\s*\{([^}]+)\}/g)];
   assert.ok(replayPanes.length > 0);
   assert.match(replayPanes[0][1], /flex:\s*1;[\s\S]*min-height:\s*0;\s*height:\s*auto/);
   for (const [, pane] of replayPanes) assert.doesNotMatch(pane, /(?:height|min-height|max-height|padding):[^;]*(?:--safe-|--status-bar-blur-gap)/);

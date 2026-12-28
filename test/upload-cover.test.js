@@ -6,7 +6,8 @@ import path from 'node:path';
 import express from 'express';
 import { createUploadCoverStore, mountUploadCover, validateCoverImage, MAX_COVER_BYTES } from '../lib/upload-cover.js';
 import { createUploadSettingsStore, validateUploadSettings } from '../lib/console-upload-settings.js';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1d8AAAAASUVORK5CYII=', 'base64');
 const fixture = t => { const root = fs.mkdtempSync(path.join(os.tmpdir(), 'upload-cover-')); t.after(() => fs.rmSync(root, { recursive: true, force: true })); return root; };
 test('cover parser accepts bounded PNG/JPEG magic and dimensions, rejects SVG and mismatched types', () => {
@@ -42,7 +43,7 @@ test('cover endpoints enforce authenticated gateway, Origin, CSRF, size and prep
   const app = express(); mountUploadCover(app, { store, preparationOnly: () => prep });
   app.get('/console/api/settings', (req, res) => res.json({ success: true }));
   const origin = 'https://owner.example';
-  const gateway = createPublicGateway(app, { token: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('cover-password') });
+  const gateway = createConsoleGateway(app, { secret: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('cover-password') });
   const server = gateway.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`, endpoint = '/console/api/settings/bilibili-cover';

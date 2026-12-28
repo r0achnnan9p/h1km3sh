@@ -1,4 +1,4 @@
-import { iconSvg, setButtonIcon, createSettingsRow } from '../public/ui-primitives.js';
+import { iconSvg, setButtonIcon, createSettingsRow, SIZE_CLASSES } from '../public/ui-primitives.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -30,7 +30,7 @@ function harness(request = async () => ({ ...initial(), revision: 'r2' })) {
   const state = { dvrChannelRequestId: 1, segmentRequestId: 1, dvrChannels: { b: '101' }, selectedChannel: '101', inMs: 1, outMs: 2, segments: [{}] };
   let resets = 0;
   const $ = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
-  const context = vm.createContext({ settingsInline: null, window: { addEventListener() {} }, iconSvg, setButtonIcon, createSettingsRow, $, state, clearMarkedRange() { state.inMs = state.outMs = null; }, invalidatePlaybackSelection() { state.segmentRequestId++; state.segments = []; resets++; }, updateSelection() {}, setPlaybackNotice() {}, document: { createElement: tag => new Element(tag) }, body: JSON.stringify, fillDvrDevices() {}, fillCameras() {}, notify() {}, loggedOut: message => logouts.push(message),
+  const context = vm.createContext({ SIZE_CLASSES, settingsInline: null, window: { addEventListener() {} }, iconSvg, setButtonIcon, createSettingsRow, $, state, clearMarkedRange() { state.inMs = state.outMs = null; }, invalidatePlaybackSelection() { state.segmentRequestId++; state.segments = []; resets++; }, updateSelection() {}, setPlaybackNotice() {}, document: { createElement: tag => new Element(tag) }, body: JSON.stringify, fillDvrDevices() {}, fillCameras() {}, notify() {}, loggedOut: message => logouts.push(message),
     requestJson: async (url, options) => { requests.push({ url, options }); return request(url, options); },
     openDialog: () => {
       const sheet = { dialog: new Element('dialog'), content: new Element(), actions: new Element(), error: new Element(), closed: false,

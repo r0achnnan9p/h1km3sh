@@ -22,9 +22,12 @@ for (const [provider, createQueue, folder] of [['cloud189', createCloud189Queue,
 }
 test('bootstrap and task/SSE snapshot expose complete counts without changing history arrays', () => {
   const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8');
-  const context = { getAllDevices: () => ({}), activeTasks: new Map(), exportQueue: { owns: () => false }, uploadQueue: { activeCount: () => 51 }, cloud189Queue: { activeCount: () => 23 }, consoleUploadJobs: () => [{ status: 'completed' }], readConsoleSettings: () => ({}), consoleIntegrations: () => ({}), configSnapshot: () => ({ revision: 'r1' }), statusPasswordStore: { isManaged: () => false }, consoleCameras: () => [], consoleDvrDevices: () => [], consoleOutputs: () => [] };
-  vm.createContext(context); vm.runInContext(source.slice(source.indexOf('function getDashboardStatus()'), source.indexOf("app.post('/api/bilibili/prepare'")), context);
+  const context = { getAllDevices: () => ({}), activeTasks: new Map(), exportQueue: { owns: () => false }, uploadQueue: { activeCount: () => 51 }, cloud189Queue: { activeCount: () => 23 }, consoleUploadJobs: () => [{ status: 'completed' }], readConsoleSettings: () => ({}), consoleIntegrations: () => ({}), configSnapshot: () => ({ revision: 'r1' }), statusPasswordStore: { isManaged: () => false }, consoleCameras: () => [], consoleDvrDevices: () => [], consoleOutputs: () => [], readPreviewConfig: () => ({ transcode: false }) };
+  vm.createContext(context); vm.runInContext(source.slice(source.indexOf('function getDashboardStatus()'), source.indexOf('function startExportTask(')), context);
   vm.runInContext(source.slice(source.indexOf('function consoleBootstrap()'), source.indexOf('const dvrHttpSamplePrivateRoot')), context);
   for (const payload of [context.getDashboardStatus(), context.consoleBootstrap()]) { assert.equal(payload.activeTaskCount, 74); assert.equal(payload.exportActiveTaskCount, 0); assert.equal(payload.uploadActiveTaskCount, 74); assert.equal(payload.uploads.length, 1); assert.equal(payload.tasks.length, 0); }
+  // vm objects come from another realm; compare by JSON instead of prototype identity.
+  assert.equal(JSON.stringify(context.consoleBootstrap().preview), '{"transcode":false}');
+  context.readPreviewConfig = () => ({ transcode: true }); assert.equal(JSON.stringify(context.consoleBootstrap().preview), '{"transcode":true}');
   assert.match(source, /res\.json\(\{ success: true, \.\.\.getDashboardStatus\(\)/);
 });

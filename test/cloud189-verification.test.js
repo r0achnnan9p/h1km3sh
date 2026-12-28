@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import { mountCloud189Verification } from '../lib/cloud189-verification.js';
-import { createPublicGateway, createStatusPasswordHash } from '../lib/mcp-security.js';
+import { createConsoleGateway } from '../lib/console-gateway.js';
+import { createStatusPasswordHash } from '../lib/gateway-security.js';
 import { CONSOLE_CONFIG_OWNER } from '../lib/console-config.js';
 const id = '00000000-0000-4000-8000-000000000001';
 const route = `/console/api/uploads/cloud189/${id}/verify`;
@@ -14,7 +15,7 @@ async function fixture(t) {
     preparationOnly: () => preparation, canWrite: () => ready });
   app.get('/console/api/settings', (req,res) => res.json({csrfToken:req[CONSOLE_CONFIG_OWNER].csrfToken}));
   const origin = 'https://owner.example';
-  const server = createPublicGateway(app,{token:'test-token-abcdefghijklmnopqrstuvwxyz',baseUrl:origin,statusPasswordHash:createStatusPasswordHash('test-password')}).listen(0,'127.0.0.1');
+  const server = createConsoleGateway(app,{secret:'test-token-abcdefghijklmnopqrstuvwxyz',baseUrl:origin,statusPasswordHash:createStatusPasswordHash('test-password')}).listen(0,'127.0.0.1');
   await new Promise(resolve=>server.once('listening',resolve));
   t.after(()=>{server.closeAllConnections();server.close();});
   const base=`http://127.0.0.1:${server.address().port}`;
@@ -54,7 +55,7 @@ test('recovery actions share V3 owner Origin CSRF and explicit retry confirmatio
     recover: async (action, selected, isActive) => { assert.equal(selected, id); assert.equal(isActive(), true); recoveryCalls.push(action); return { ok: true, code: ({ retry: 'CLOUD_RETRY_QUEUED', archive: 'CLOUD_RECORD_ARCHIVED', restore: 'CLOUD_RECORD_RESTORED' })[action] }; }, canWrite: () => active });
   app.get('/console/api/settings', (req, res) => res.json({ csrfToken: req[CONSOLE_CONFIG_OWNER].csrfToken }));
   const origin = 'https://owner.example';
-  const server = createPublicGateway(app, { token: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password') }).listen(0, '127.0.0.1');
+  const server = createConsoleGateway(app, { secret: 'test-token-abcdefghijklmnopqrstuvwxyz', baseUrl: origin, statusPasswordHash: createStatusPasswordHash('test-password') }).listen(0, '127.0.0.1');
   await new Promise(r => server.once('listening', r)); t.after(() => { server.closeAllConnections(); server.close(); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const login = await fetch(base + '/status/login', { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify({ password: 'test-password' }) });

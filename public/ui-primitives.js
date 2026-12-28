@@ -146,3 +146,72 @@ export function createSlidingNavigation({ nav, activate, window = globalThis.win
   sync();
   return { sync, destroy() { gesture = null; for (const detach of listeners) detach(); clearPreview(); nav.classList.remove('sliding-nav'); } };
 }
+// Shared responsive breakpoints aligned with docs/design-system.md and public/console.css.
+export const SIZE_CLASSES = Object.freeze({
+  compactWidth: '(max-width: 1023px)',
+  regularWidth: '(min-width: 1024px)',
+  compactLandscape: '(orientation: landscape) and (max-height: 540px) and (min-width: 568px) and (max-width: 1023px)',
+  sheetWidth: '(max-width: 600px)',
+});
+
+export const SCROLL_EDGE_SELECTOR = '.library-scroll, .task-scroll, .dialog-body, .gap-intervals, .config-channel-list, .workspace-main';
+export function syncScrollEdge(element) {
+  if (!element?.dataset) return;
+  const client = Number(element.clientHeight) || 0;
+  const total = Number(element.scrollHeight) || 0;
+  const offset = Number(element.scrollTop) || 0;
+  const top = client > 0 && offset > 2;
+  const bottom = client > 0 && total - offset - client > 2;
+  if (top) element.dataset.scrollTop = 'true';
+  else delete element.dataset.scrollTop;
+  if (bottom) element.dataset.scrollBottom = 'true';
+  else delete element.dataset.scrollBottom;
+}
+export function setupScrollEdgeEffects({
+  document = globalThis.document,
+  window = globalThis.window,
+  MutationObserverImpl = globalThis.MutationObserver,
+  ResizeObserverImpl = globalThis.ResizeObserver,
+} = {}) {
+  if (!document?.addEventListener) return { refresh() {}, destroy() {} };
+  let frame = null;
+  const observed = new WeakSet();
+  const resizer = typeof ResizeObserverImpl === 'function'
+    ? new ResizeObserverImpl(entries => { for (const entry of entries) syncScrollEdge(entry.target); })
+    : null;
+  const refreshAll = () => {
+    frame = null;
+    for (const node of document.querySelectorAll?.(SCROLL_EDGE_SELECTOR) || []) {
+      if (resizer && !observed.has(node)) { observed.add(node); resizer.observe(node); }
+      syncScrollEdge(node);
+    }
+  };
+  const schedule = () => {
+    if (frame !== null) return;
+    if (typeof window?.requestAnimationFrame === 'function') frame = window.requestAnimationFrame(refreshAll);
+    else refreshAll();
+  };
+  const onScroll = event => {
+    const target = event?.target;
+    if (target?.matches?.(SCROLL_EDGE_SELECTOR)) syncScrollEdge(target);
+  };
+  document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+  window?.addEventListener?.('resize', schedule, { passive: true });
+  const mutator = typeof MutationObserverImpl === 'function' && document.body
+    ? new MutationObserverImpl(schedule)
+    : null;
+  mutator?.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open', 'data-view'] });
+  schedule();
+  return {
+    refresh: schedule,
+    destroy() {
+      if (frame !== null && typeof window?.cancelAnimationFrame === 'function') window.cancelAnimationFrame(frame);
+      frame = null;
+      document.removeEventListener?.('scroll', onScroll, { capture: true });
+      window?.removeEventListener?.('resize', schedule);
+      mutator?.disconnect();
+      resizer?.disconnect();
+    },
+  };
+}
+
