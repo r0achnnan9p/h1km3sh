@@ -27,6 +27,7 @@
   "license": "MIT",
   "type": "module",
   "dependencies": {
+    "@simplewebauthn/server": "^14.2.1",
     "express": "^5.2.1",
     "xml2js": "^0.6.2"
   },

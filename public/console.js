@@ -188,9 +188,13 @@ function showBootError(message, detail = '') {
 function setAuthMode(configured) {
   $('boot-view').hidden = true;
   $('auth-view').hidden = false; $('console-shell').hidden = true; $('mobile-nav').hidden = true; $('logout').hidden = true;
-  $('login-form').hidden = !configured; $('setup-form').hidden = configured; $('setup-note').hidden = configured;
+  $('password-toggle').hidden = !configured || !supportsPasskeys();
+  showPassword(configured && !supportsPasskeys());
+  if (!configured) $('passkey-login').hidden = true;
+  $('setup-form').hidden = configured; $('setup-note').hidden = configured;
   $('auth-title').textContent = configured ? '进入录像控制台' : '初始化访问密码';
-  $('auth-copy').textContent = configured ? '查看回放、管理成片与上传任务。' : '先用服务器生成的一次性初始化码设置短密码。';
+  $('auth-copy').textContent = configured ? '首次使用请用密码登录，再到设置中添加通行密钥。' : '先用服务器生成的一次性初始化码设置短密码。';
+  if (configured && !supportsPasskeys()) $('auth-copy').textContent = '当前浏览器不支持通行密钥，请使用密码登录。';
 }
 function loggedOut(message = '') {
   cancelExportSubmission(true); cancelReplayHold(); pendingTaskFocus = null;
@@ -242,20 +246,96 @@ async function start(bootstrap = null) {
   }
 }
 function clock() { clearTimeout(clockTimer); $('wall-clock').textContent = wallTime(Date.now()); clockTimer = setTimeout(clock, 1000); }
+function supportsPasskeys() {
+  return window.isSecureContext && window.PublicKeyCredential?.parseRequestOptionsFromJSON &&
+    PublicKeyCredential.parseCreationOptionsFromJSON && PublicKeyCredential.prototype.toJSON;
+}
+function showPassword(show) {
+  $('login-form').hidden = !show;
+  $('passkey-login').hidden = show;
+  $('password-toggle').textContent = show ? '改用通行密钥登录' : '改用密码登录';
+  $('password-toggle').setAttribute('aria-expanded', String(show));
+}
+$('password-toggle').addEventListener('click', () => {
+  showPassword($('login-form').hidden);
+  $('auth-error').textContent = '';
+  ($('login-form').hidden ? $('passkey-login') : $('login-password')).focus();
+});
+function passkeyError(error) {
+  if (error.name === 'NotAllowedError' || error.name === 'AbortError') return '操作已取消、超时或没有可用的通行密钥。';
+  if (error.name === 'InvalidStateError') return '此设备已绑定，请使用其他设备。';
+  return error.message || '无法使用通行密钥。';
+}
+$('passkey-login').addEventListener('click', async () => {
+  const button = $('passkey-login');
+  button.disabled = $('password-toggle').disabled = true;
+  $('auth-error').textContent = '';
+  try {
+    const options = await requestJson('/console/api/passkeys/login/options', { method: 'POST' });
+    const response = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) });
+    await requestJson('/console/api/passkeys/login/verify', { method: 'POST', body: body({ challenge: options.challenge, response }) });
+    await start();
+  } catch (error) { $('auth-error').textContent = passkeyError(error); }
+  finally { button.disabled = $('password-toggle').disabled = false; }
+});
+
+async function renderPasskeys(sheet) {
+  const panel = document.createElement('div');
+  panel.className = 'settings-form';
+  sheet.content.append(panel);
+  const message = document.createElement('p');
+  message.className = 'setting-help';
+  message.setAttribute('role', 'status');
+  panel.append(message);
+  try {
+    const { keys, canManage, csrfToken } = await api('/console/api/passkeys');
+    const headers = { 'X-CSRF-Token': csrfToken };
+    message.textContent = (keys.length ? '换机前请先在新设备验证登录，再撤销旧密钥。' : '尚未绑定。请保留访问密码用于恢复。') +
+      (canManage ? '' : ' 请退出后用密码登录，15 分钟内可添加或撤销。');
+    if (!supportsPasskeys()) message.textContent += ' 当前浏览器不支持添加通行密钥。';
+    else if (canManage) {
+      const add = addButton(panel, '添加通行密钥', 'primary-button', async () => {
+        add.disabled = true;
+        try {
+          const options = await api('/console/api/passkeys/register/options', { method: 'POST', headers });
+          const response = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) });
+          await api('/console/api/passkeys/register/verify', { method: 'POST', headers, body: body({ challenge: options.challenge, response }) });
+          panel.remove();
+          await renderPasskeys(sheet);
+          notify('通行密钥已添加。');
+        } catch (error) { message.textContent = passkeyError(error); }
+        finally { add.disabled = false; }
+      });
+    }
+    for (const { id, created } of keys) {
+      const label = new Date(created).toLocaleString() + ' · ' + id.slice(0, 8);
+      const remove = addButton(panel, label, 'secondary-button', () => {
+        sheet.close();
+        confirmAction('撤销通行密钥？', label + ' 将无法再用于登录，包括其同步副本。', '撤销', async () => {
+          await api('/console/api/passkeys/remove', { method: 'POST', headers, body: body({ id }) });
+          notify('通行密钥已撤销。');
+        });
+      });
+      remove.disabled = !canManage;
+      if (canManage) remove.textContent = '撤销 ' + label;
+    }
+  } catch (error) { message.textContent = error.message; }
+}
 
 $('login-form').addEventListener('submit', async event => {
   event.preventDefault(); const button = $('login-form').querySelector('button[type="submit"]'); if (button.disabled) return; button.disabled = true; $('auth-error').textContent = '';
   try {
     const result = await requestJson('/status/login', { method: 'POST', body: body({ password: $('login-password').value }) });
     $('login-password').value = ''; if (!result.success) throw new Error('登录失败'); await start();
-  } catch (error) { setAuthMode(true); $('auth-error').textContent = error.message; }
+    if (!$('console-shell').hidden) notify('可在“设置 → 通行密钥”中添加通行密钥。');
+  } catch (error) { setAuthMode(true); showPassword(true); $('auth-error').textContent = error.message; }
   finally { button.disabled = false; }
 });
 $('setup-form').addEventListener('submit', async event => {
   event.preventDefault(); const button = $('setup-form').querySelector('button[type="submit"]'); if (button.disabled) return; button.disabled = true; $('auth-error').textContent = '';
   try {
     await api('/console/api/setup', { method: 'POST', body: body({ code: $('setup-code').value, password: $('setup-password').value }) });
-    $('setup-code').value = ''; $('setup-password').value = ''; setAuthMode(true); $('auth-error').textContent = '密码已设置，请登录。';
+    $('setup-code').value = ''; $('setup-password').value = ''; setAuthMode(true); showPassword(true); $('auth-error').textContent = '密码已设置，请登录。';
   } catch (error) { $('auth-error').textContent = error.message; }
   finally { button.disabled = false; }
 });
@@ -2788,7 +2868,7 @@ function renderPasswordMode(managed) {
   $('password-form').hidden = managed;
   $('password-help').textContent = managed
     ? '登录密码由服务器配置，修改后需重启服务。'
-    : '更新后需重新登录。密码哈希保存在服务器。';
+    : '更新后需重新登录并重新绑定通行密钥。';
 }
 
 let settingsCsrfToken = '';
@@ -2992,6 +3072,7 @@ const settingsDetails = {
   cloud189: () => openSettingsPanel('189', renderCloud189Settings, 'cloud189'),
   bilibili: () => openSettingsPanel('B站', renderBilibiliSettings, 'bilibili'),
   password: () => openSettingsPanel('访问密码', renderPasswordSettings, 'password'),
+  passkeys: () => openSettingsPanel('通行密钥', renderPasskeys, 'passkeys'),
 };
 for (const row of document.querySelectorAll('[data-settings-open]')) row.addEventListener('click', () => settingsDetails[row.dataset.settingsOpen]());
 

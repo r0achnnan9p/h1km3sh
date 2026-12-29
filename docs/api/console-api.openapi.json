@@ -5390,6 +5390,298 @@
           }
         }
       }
+    },
+    "/console/api/passkeys": {
+      "get": {
+        "tags": [
+          "session"
+        ],
+        "summary": "列出 id、created，返回 keys、canManage 和 csrfToken",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": false,
+        "x-hikclip-range": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-owner": "gateway",
+        "responses": {
+          "200": {
+            "description": "列出 id、created，返回 keys、canManage 和 csrfToken"
+          },
+          "503": {
+            "description": "UNAVAILABLE"
+          },
+          "401": {
+            "description": "SESSION_REQUIRED"
+          }
+        }
+      }
+    },
+    "/console/api/passkeys/login/options": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "获取 WebAuthn 请求选项，设置两分钟挑战 Cookie",
+        "security": [],
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-range": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-owner": "gateway",
+        "responses": {
+          "200": {
+            "description": "获取 WebAuthn 请求选项，设置两分钟挑战 Cookie"
+          },
+          "429": {
+            "description": "RATE_LIMITED，匿名登录选项每秒最多签发 32 次，稍后重试",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "example": 1
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "UNAVAILABLE"
+          },
+          "403": {
+            "description": "ORIGIN_MISMATCH"
+          }
+        }
+      }
+    },
+    "/console/api/passkeys/login/verify": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "验证可发现凭据并签发控制台会话",
+        "security": [],
+        "x-hikclip-csrf": false,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-range": false,
+        "x-hikclip-config-owner": false,
+        "x-hikclip-kind": "json",
+        "x-hikclip-owner": "gateway",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "challenge",
+                  "response"
+                ],
+                "properties": {
+                  "challenge": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "description": "PublicKeyCredential.toJSON()"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "验证可发现凭据并签发控制台会话"
+          },
+          "503": {
+            "description": "UNAVAILABLE"
+          },
+          "403": {
+            "description": "ORIGIN_MISMATCH"
+          },
+          "400": {
+            "description": "BAD_REQUEST / INVALID_JSON"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE"
+          }
+        }
+      }
+    },
+    "/console/api/passkeys/register/options": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "获取 WebAuthn 创建选项",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-range": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-owner": "gateway",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "description": "要求 15 分钟内的密码登录，会话重启后需重新登录。",
+        "responses": {
+          "200": {
+            "description": "获取 WebAuthn 创建选项"
+          },
+          "503": {
+            "description": "UNAVAILABLE"
+          },
+          "401": {
+            "description": "SESSION_REQUIRED"
+          },
+          "403": {
+            "description": "ORIGIN_MISMATCH / CSRF_FAILED / SESSION_REAUTH_REQUIRED"
+          }
+        }
+      }
+    },
+    "/console/api/passkeys/register/verify": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "验证并保存凭据",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-range": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-owner": "gateway",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "description": "要求 15 分钟内的密码登录，会话重启后需重新登录。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "challenge",
+                  "response"
+                ],
+                "properties": {
+                  "challenge": {
+                    "type": "string"
+                  },
+                  "response": {
+                    "type": "object",
+                    "description": "PublicKeyCredential.toJSON()"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "验证并保存凭据"
+          },
+          "503": {
+            "description": "UNAVAILABLE"
+          },
+          "401": {
+            "description": "SESSION_REQUIRED"
+          },
+          "403": {
+            "description": "ORIGIN_MISMATCH / CSRF_FAILED / SESSION_REAUTH_REQUIRED"
+          },
+          "400": {
+            "description": "BAD_REQUEST / INVALID_JSON"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE"
+          }
+        }
+      }
+    },
+    "/console/api/passkeys/remove": {
+      "post": {
+        "tags": [
+          "session"
+        ],
+        "summary": "撤销指定凭据",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-range": false,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-owner": "gateway",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "description": "要求 15 分钟内的密码登录，会话重启后需重新登录。",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "id"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "撤销指定凭据"
+          },
+          "503": {
+            "description": "UNAVAILABLE"
+          },
+          "401": {
+            "description": "SESSION_REQUIRED"
+          },
+          "403": {
+            "description": "ORIGIN_MISMATCH / CSRF_FAILED / SESSION_REAUTH_REQUIRED"
+          },
+          "400": {
+            "description": "BAD_REQUEST / INVALID_JSON"
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE"
+          }
+        }
+      }
     }
   },
   "components": {
