@@ -42,7 +42,7 @@ async function fixture(t) {
   const dataDir = mkdtempSync(join(tmpdir(), 'passkeys-'));
   const password = 'test-only-password';
   const config = { dataDir, baseUrl: origin, secret: 'test-only-gateway-secret-abcdefghijklmnopqrstuvwxyz',
-    statusPasswordHash: createStatusPasswordHash(password) };
+    statusPasswordHash: createStatusPasswordHash(password, Buffer.alloc(16)) };
   let gateway = createConsoleGateway(express(), config);
   const server = express().use((req, res) => gateway(req, res)).listen(0, '127.0.0.1');
   t.after(() => { server.close(); rmSync(dataDir, { recursive: true, force: true }); });
@@ -158,4 +158,21 @@ test('Anonymous challenge saturation preserves password management and recycles 
   const retry = await call('login/options', 200, fresh.cookie);
   await call('login/verify', 400, fresh.cookie, '', device(fresh));
   await call('login/verify', 200, retry.cookie, '', device(retry));
+});
+
+test('H1kM3sh registration labels preserve the original console credential handle', async t => {
+  const { call, login, restart } = await fixture(t);
+  const { cookie, token } = await login();
+  const options = await call('register/options', 200, cookie, token);
+  // Captured from 1cb950d with the synthetic password, fixed salt and secret above.
+  const legacy = { id: 'EpxN_Fnt1Mcmdwo7puTiBHZDL7t85coBkXVGGw77DBc', name: 'console', displayName: '' };
+  assert.deepEqual(options.rp, { id: rp, name: 'H1kM3sh' });
+  assert.deepEqual(options.user, { id: legacy.id, name: 'H1kM3sh', displayName: 'H1kM3sh' });
+
+  const device = authenticator();
+  await call('register/verify', 200, cookie, token, device({ ...options, user: legacy }));
+  restart();
+  const request = await call('login/options', 200);
+  const session = await call('login/verify', 200, request.cookie, '', device(request));
+  assert.equal((await call('', 200, session.cookie)).keys.length, 1);
 });
