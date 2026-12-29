@@ -183,9 +183,9 @@ test('settings home groups sources and accounts as plain rows; playback address 
   assert.doesNotMatch(settingsView, /<h2[^>]*>录像来源<\/h2>|MediaMTX 与 DVR 通道自动读取|回放地址|MediaMTX 通道|天翼云盘|云盘/);
   for (const id of ['config-add-dvr', 'config-add-camera', 'config-edit-mediamtx', 'config-mediamtx-url', 'integration-refresh']) assert.ok(!html.includes(`id="${id}"`));
   const labels = [...home.matchAll(/class="settings-item-name">([^<]+)</g)].map(match => match[1]);
-  assert.deepEqual(labels, ['海康录像机', 'MediaMTX', '189', 'B站', '缓存', '密码', '退出登录']);
+  assert.deepEqual(labels, ['海康录像机', 'MediaMTX', '189', 'B站', '缓存', '通行密钥', '密码', '退出登录']);
   assert.deepEqual([...home.matchAll(/<section class="settings-group" aria-label="([^"]+)"/g)].map(match => match[1]), ['来源', '上传账户', '缓存', '账户']);
-  for (const key of ['dvr', 'mediamtx', 'cloud189', 'bilibili', 'password']) {
+  for (const key of ['dvr', 'mediamtx', 'cloud189', 'bilibili', 'passkeys', 'password']) {
     const start = home.indexOf(`id="settings-open-${key}" type="button" data-settings-open="${key}"`), row = home.slice(start, home.indexOf('</button>', start));
     assert.ok(start > 0 && row.includes('<svg') && row.includes('settings-item-chevron'), key);
   }

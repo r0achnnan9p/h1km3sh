@@ -1432,7 +1432,7 @@ function startServer(port, attemptsLeft) {
     console.log('');
 
     if (publicPort !== null) {
-      const gateway = createConsoleGateway(app, { secret: gatewaySecret, baseUrl: gatewayConfig.baseUrl, statusPasswordHash, statusPasswordStore, statusSessionSeconds, getStatus: getDashboardStatus,
+      const gateway = createConsoleGateway(app, { dataDir: path.dirname(getDataFilePath()), secret: gatewaySecret, baseUrl: gatewayConfig.baseUrl, statusPasswordHash, statusPasswordStore, statusSessionSeconds, getStatus: getDashboardStatus,
         onSessionEnd: sessionId => uploadAccounts.cancelSession(sessionId) });
       const publicServer = gateway.listen(publicPort, process.env.HIKCLIP_PUBLIC_BIND || '127.0.0.1');
       publicServer.on('error', () => {

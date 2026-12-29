@@ -47,6 +47,10 @@ node server.js
 
 手机、另一台电脑或外部访问使用独立的 **30002 受保护网关和 HTTPS**。需要显式配置 HIKCLIP_PUBLIC_PORT、HIKCLIP_PUBLIC_BIND、真实 HTTPS 的 HIKCLIP_PUBLIC_BASE_URL 和网页登录密码；网关密钥可用 HIKCLIP_GATEWAY_SECRET_FILE / HIKCLIP_GATEWAY_SECRET 提供，未提供时自动生成在数据目录的 gateway-secret。密码可在自己的私有环境文件设置 HIKCLIP_LOGIN_PASSWORD（8–128字符），或由本机 npm run setup:status-password 完成初始化；不要把密码或设置码发到聊天、issue 或日志。反代仅接入30002，并限制其网络可达范围。详细配置与认证边界见 [网关与 MediaMTX](docs/camera-mediamtx.md)、[安全政策](SECURITY.md)。
 
+**通行密钥**。支持 WebAuthn JSON 接口的浏览器默认显示“使用通行密钥登录”。首次点“改用密码登录”，在 15 分钟内打开“设置 → 通行密钥 → 添加通行密钥”，按系统提示验证。之后可直接用 Face ID、Touch ID 或设备 PIN 登录。请保留密码。换机时先验证新设备，再用密码登录撤销旧密钥。撤销会阻止该凭据及同步副本再次登录，已有会话仍按原策略有效。设备丢失时可更改访问密码使原会话和通行密钥失效。
+
+单进程网关按 HIKCLIP_PUBLIC_BASE_URL 的 HTTPS origin 和主机名验证，使用独立可信域名。每个控制台最多绑定 32 个凭据。私有数据目录需可写并持久保存 passkeys.json（公钥与凭据元数据）和网关密钥。更改公网基础地址、密码哈希或网关密钥后须重新绑定。不要恢复旧凭据快照，以免恢复已撤销的授权。重启后可直接登录，进行中的验证需重试，管理密钥需重新用密码登录。
+
 登录保护控制台后，在设置添加自己的 DVR 或 MediaMTX 来源，再按日期查看录像覆盖、手动选择时间范围并导出。MediaMTX 与 DVR 来源分别判断，不会任意换设备填补缺口；回放和导出共享任务队列及设备资源。预览位置、请求范围和成片边界不是逐帧精度保证；录制缺口、关键帧与设备固件会影响结果。可选 SDK 回放请求最多30秒，导出请求最多1小时；失败不会静默切换传输。私人一次性 HTTP 诊断不在此源码分发范围内。
 
 本地上传工具安装和账号连接是独立可选操作；源码启动不授权上传。见 [托管上传](docs/managed-uploads.md)、[账号连接](docs/upload-account-linking.md)。
