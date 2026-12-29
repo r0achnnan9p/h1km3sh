@@ -5438,6 +5438,17 @@
           "200": {
             "description": "获取 WebAuthn 请求选项，设置两分钟挑战 Cookie"
           },
+          "429": {
+            "description": "RATE_LIMITED，匿名登录选项每秒最多签发 32 次，稍后重试",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "example": 1
+                }
+              }
+            }
+          },
           "503": {
             "description": "UNAVAILABLE"
           },

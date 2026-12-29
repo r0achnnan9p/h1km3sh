@@ -38,7 +38,7 @@ function authenticator() {
   };
 }
 
-test('Passkeys require password management, one-time challenges and verified discoverable credentials', async t => {
+async function fixture(t) {
   const dataDir = mkdtempSync(join(tmpdir(), 'passkeys-'));
   const password = 'test-only-password';
   const config = { dataDir, baseUrl: origin, secret: 'test-only-gateway-secret-abcdefghijklmnopqrstuvwxyz',
@@ -53,6 +53,7 @@ test('Passkeys require password management, one-time challenges and verified dis
       headers: { cookie, origin: site, 'X-CSRF-Token': token, 'Content-Type': 'application/json' },
       ...path && { method: 'POST', body: JSON.stringify(body) },
     });
+    if (status === 429) assert.equal(res.headers.get('retry-after'), '1');
     const result = await res.json();
     assert.equal(res.status, status, path + ' ' + (result.error || ''));
     return { ...result, cookie: res.headers.get('set-cookie')?.split(';')[0] };
@@ -61,6 +62,11 @@ test('Passkeys require password management, one-time challenges and verified dis
     const { cookie } = await call('/status/login', 200, '', '', { password });
     return { cookie, token: (await call('', 200, cookie)).csrfToken };
   };
+  return { call, login, password, restart: (options = {}) => { gateway = createConsoleGateway(express(), { ...config, ...options }); } };
+}
+
+test('Passkeys require password management, one-time challenges and verified discoverable credentials', async t => {
+  const { call, login, password, restart } = await fixture(t);
   await call('/status/login', 401, '', '', { password: 'wrong' });
   const { cookie, token } = await login();
   for (const path of ['register/options', 'register/verify', 'remove']) {
@@ -84,7 +90,7 @@ test('Passkeys require password management, one-time challenges and verified dis
     await call('register/verify', 200, cookie, token, registration);
     await call('register/verify', 400, cookie, token, registration);
   }
-  gateway = createConsoleGateway(express(), config);
+  restart();
   const list = await call('', 200, cookie);
   assert.equal(list.keys.length, 2);
   assert.equal(list.canManage, false);
@@ -110,10 +116,46 @@ test('Passkeys require password management, one-time challenges and verified dis
   await call('remove', 403, session, info.csrfToken, list.keys[0]);
   const recent = await login();
   await call('remove', 200, recent.cookie, recent.token, list.keys[0]);
-  gateway = createConsoleGateway(express(), config);
+  restart();
   await authenticate(first, 400);
   await authenticate(second, 200);
-  gateway = createConsoleGateway(express(), { ...config, statusPasswordHash: createStatusPasswordHash(password) });
+  restart({ statusPasswordHash: createStatusPasswordHash(password) });
   await authenticate(second, 400);
   await login();
+});
+
+test('Anonymous challenge saturation preserves password management and recycles login capacity', async t => {
+  const { call, login } = await fixture(t);
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  const device = authenticator();
+  const owner = await login();
+  const pending = await call('register/options', 200, owner.cookie, owner.token);
+  let oldest, newest;
+  for (let window = 0; window < 8; window++) {
+    now += 1000;
+    for (let i = 0; i < 32; i++) {
+      newest = await call('login/options', 200);
+      oldest ??= newest;
+    }
+  }
+  assert.equal((await call('login/options', 429)).code, 'RATE_LIMITED');
+  // An existing registration survives the burst; a fresh password session can
+  // also enroll and revoke while all anonymous slots are occupied.
+  await call('register/verify', 200, owner.cookie, owner.token, device(pending));
+  const { cookie, token } = await login();
+  const extra = authenticator();
+  const stale = await call('register/options', 200, cookie, token);
+  const current = await call('register/options', 200, cookie, token);
+  await call('register/verify', 400, cookie, token, extra(stale));
+  await call('register/verify', 200, cookie, token, extra(current));
+  const list = await call('', 200, cookie);
+  await call('remove', 200, cookie, token, list.keys[1]);
+  now += 1000;
+  const fresh = await call('login/options', 200);
+  await call('login/verify', 400, oldest.cookie, '', device(oldest));
+  await call('login/verify', 200, newest.cookie, '', device(newest));
+  const retry = await call('login/options', 200, fresh.cookie);
+  await call('login/verify', 400, fresh.cookie, '', device(fresh));
+  await call('login/verify', 200, retry.cookie, '', device(retry));
 });
