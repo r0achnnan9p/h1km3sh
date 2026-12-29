@@ -339,6 +339,8 @@ button.settings-item:hover:not(:disabled) { background: rgba(255,255,255,.06); }
 .auth-card form .primary-button svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; }
 .auth-brand-mark { display: block; margin-bottom: var(--space-5); }
 .auth-copy { margin: 10px 0 22px; color: var(--muted); font-size: var(--text-footnote); line-height: 1.8; }
+#password-toggle { display: flex; width: fit-content; margin: var(--space-3) auto 0; background: transparent; border-color: transparent; }
+#password-toggle:hover:not(:disabled) { color: var(--text); text-decoration: underline; }
 .auth-card form { display: grid; gap: 10px; }
 .auth-card form label { font-size: var(--text-caption); margin-top: 4px; }
 .auth-card form .primary-button { margin-top: 9px; }
