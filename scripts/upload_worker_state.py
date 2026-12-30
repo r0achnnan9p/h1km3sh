@@ -185,3 +185,12 @@ def connection_matches(file, job):
             job.update(status='error', uploadPhase='preflight', stage=None, stagePercent=None)
         save(file, job)
     return False
+
+
+def deployment_paused(root):
+    # Check inside provider.lock. A check before locking races the drain barrier.
+    try:
+        (root / '.deployment-drain').lstat()
+    except FileNotFoundError:
+        return False
+    return True

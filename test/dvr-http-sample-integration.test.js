@@ -80,7 +80,7 @@ test('actual sample settlement preserves report and never claims cleanup success
  const source=fs.readFileSync(new URL('../server.js',import.meta.url),'utf8');
  const start=source.indexOf('const activeTasks = new Map();'),end=source.indexOf('// A read-only secondary instance',start);
  const recoveryStore=createExportRecoveryStore(path.join(root,'queue')),mediaJobs=createMediaJobStore(path.join(root,'media'));
- const context=vm.createContext({sanitizeSdkMetadata, createExportQueue,recoveryStore,mediaJobs,sanitizeDvrHttpSample,console});
+ const context=vm.createContext({ deploymentDrain: () => () => false, downloadsDir: "/fixture", sanitizeSdkMetadata, createExportQueue,recoveryStore,mediaJobs,sanitizeDvrHttpSample,console});
  vm.runInContext(`let sseClients=[];let consolePreviewGeneration=0;let activePreview=null;
   ${source.slice(start,end)}
   function broadcastProgress(taskId,status,progress,message){Object.assign(activeTasks.get(taskId),{status,progress,message});}

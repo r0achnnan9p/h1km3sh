@@ -12,7 +12,7 @@ import sys
 import time
 import uuid
 
-from upload_worker_state import connection_matches, account_lock, named_lock, claim_job, save, source_matches, subprocess_claim, timestamp, wait_before_upload
+from upload_worker_state import deployment_paused, connection_matches, account_lock, named_lock, claim_job, save, source_matches, subprocess_claim, timestamp, wait_before_upload
 
 ROOT = Path(os.environ['HIKVISION_DOWNLOADS_DIR']).resolve()
 WORK = ROOT / 'cloud189_work'
@@ -239,7 +239,7 @@ def verify_managed_job(job_id, binary, *, retry=False):
         if file.is_symlink() or not file.is_file():
             return {'ok': False, 'code': 'VERIFY_NOT_AVAILABLE'}
         with account_lock(WORK) as available, claim_job(file) as claimed:
-            if not available or not claimed:
+            if not available or not claimed or deployment_paused(ROOT):
                 return {'ok': False, 'code': 'VERIFY_BUSY'}
             job = json.loads(file.read_text(encoding='utf-8'))
             if job.get('provider') != 'cloud189' or job.get('id') != job_id or job.get('status') != 'unknown' or job.get('uploadPhase') != 'remote_started' or job.get('archivedAt'):
@@ -334,7 +334,7 @@ def archive_managed_job(job_id, *, restore=False):
         if file.is_symlink() or not file.is_file():
             return {'ok': False, 'code': 'VERIFY_NOT_AVAILABLE'}
         with account_lock(WORK) as available, claim_job(file) as claimed:
-            if not available or not claimed:
+            if not available or not claimed or deployment_paused(ROOT):
                 return {'ok': False, 'code': 'VERIFY_BUSY'}
             job = json.loads(file.read_text(encoding='utf-8'))
             if (job.get('provider') != 'cloud189' or job.get('id') != job_id
@@ -429,7 +429,7 @@ def recover_job(file, job):
     if confirmed_receipt(job):
         job.update(status='completed', uploadPhase='completed', recoveredAt=timestamp(), message='已核实 CLI 上传完成记录')
         save(file, job)
-    elif job.get('uploadPhase') == 'preflight' and not legacy_claim:
+    elif job.get('uploadPhase') == 'preflight' and job.get('status') != 'unknown' and not legacy_claim:
         if job.get('status') != 'queued':
             job.update(status='queued', recoveredAt=timestamp(), message='已恢复尚未开始上传的任务，等待自动重试')
             save(file, job)
@@ -443,7 +443,7 @@ def process_queue(binary, authenticated):
     for file in sorted(JOBS.glob('*.json')):
         try:
             with account_lock(WORK) as account_available, claim_job(file) as claimed:
-                if not account_available or not claimed:
+                if not account_available or not claimed or deployment_paused(ROOT):
                     continue
                 job = json.loads(file.read_text(encoding='utf-8'))
                 if job.get('archivedAt'):

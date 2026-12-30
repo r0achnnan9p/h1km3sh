@@ -2065,27 +2065,43 @@ function makeOutputCard(file) {
     } else outputPlayers.get(file);
     card.outputFile = file;
     const { name, meta, statuses, pill, rename, renameIcon, recoverRename, recoverUpload, download } = card.outputRefs;
+    // Keep the action out of the narrow filename column on phones.
+    const statusHost = file.bilibiliPending?.length ? card : name.parentNode;
+    if (statuses.parentNode !== statusHost) statusHost.append(statuses);
     renderOutputUploadStates(statuses, file, true);
     download.update(file);
     name.textContent = file.filename; name.title = file.filename; name.setAttribute('aria-label', `打开成片详情：${file.filename}`); meta.textContent = `${prettyBytes(file.size)} · ${new Date(file.modifiedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}`;
     recoverRename.hidden = !file.renamePending;
     recoverUpload.hidden = file.busyReason !== 'verification';
-    pill.textContent = file.renamePending ? '改名待恢复' : file.busyReason === 'verification' ? '上传待核实' : file.busyReason === 'recovery' ? '正在核对' : file.busyReason === 'upload' ? '上传中' : file.busy ? '处理中' : 'MP4'; pill.classList.toggle('busy', Boolean(file.busy)); rename.disabled = renameIcon.disabled = Boolean(file.busy);
+    pill.textContent = file.renamePending ? '改名待恢复' : file.busyReason === 'bilibili-verification' ? 'B站待核实' : file.busyReason === 'verification' ? '上传待核实' : file.busyReason === 'recovery' ? '正在核对' : file.busyReason === 'upload' ? '上传中' : file.busy ? '处理中' : 'MP4'; pill.classList.toggle('busy', Boolean(file.busy)); rename.disabled = renameIcon.disabled = Boolean(file.busy);
     return card;
 
 }
 
-function renderOutputUploadStates(parent, file, compact = false) {
-  const signature = JSON.stringify(file.uploads || {});
+function renderOutputUploadStates(parent, file, compact = false, sheet = null) {
+  const signature = JSON.stringify([file.uploads, file.bilibiliPending]);
   if (parent.dataset.signature === signature) return;
   parent.dataset.signature = signature; parent.replaceChildren();
   for (const [provider, label, icon] of [['cloud189', '189', 'cloud189'], ['bilibili', 'B站', 'tv']]) {
+    if (provider === 'bilibili' && file.bilibiliPending?.length) {
+      for (const [index, record] of file.bilibiliPending.entries()) {
+        const suffix = file.bilibiliPending.length > 1 ? ' ' + (index + 1) : '';
+        const progress = Number.isFinite(record.progress) ? ' · 最后传输 ' + record.progress.toFixed(1) + '%' : '';
+        addButton(parent, 'B站待核实' + suffix + progress + ' · 查看原任务', 'quiet-button', () => {
+          sheet?.close();
+          rememberSubmittedTask('uploads', record.id);
+          openTaskPage('uploads');
+        });
+      }
+      continue;
+    }
     const fact = file.uploads?.[provider];
     const status = fact?.status || (compact ? '' : 'unknown');
     if (compact && !['failed', 'unknown'].includes(status)) continue;
     const labels = { none: '无记录', draft: '未提交', queued: '排队中', uploading: '上传中', completed: '已上传', failed: '失败', unknown: '待核实' };
     const row = document.createElement('span'); row.className = 'output-upload-state'; row.dataset.status = status;
     row.title = `${label}：${fact ? labels[status] || labels.unknown : '状态未读取'}`;
+    if (provider === 'bilibili' && status === 'unknown' && Number.isFinite(fact?.progress)) row.title += ' · 最后传输 ' + fact.progress.toFixed(1) + '%';
     row.setAttribute('aria-label', row.title);
     row.innerHTML = iconSvg(icon, provider === 'cloud189' ? 'provider-wordmark' : '') + (['failed', 'unknown'].includes(status) ? iconSvg('warning') : '');
     if (!compact) { const text = document.createElement('span'); text.textContent = row.title; row.append(text); }
@@ -2118,7 +2134,7 @@ function openOutputDetails(file) {
   sheet.content.append(heading);
   const meta = document.createElement('p'); meta.className = 'output-meta';
   meta.textContent = `${prettyBytes(current.size)} · ${new Date(current.modifiedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' })}`; sheet.content.append(meta);
-  const statuses = document.createElement('div'); statuses.className = 'output-detail-statuses'; renderOutputUploadStates(statuses, current); sheet.content.append(statuses);
+  const statuses = document.createElement('div'); statuses.className = 'output-detail-statuses'; renderOutputUploadStates(statuses, current, false, sheet); sheet.content.append(statuses);
   const recover = addButton(sheet.content, '恢复改名', 'secondary-button', () => recoverOutputRename(current));
   const verify = addButton(sheet.content, '处理待核实的上传记录', 'secondary-button', () => { sheet.close(); navigate('tasks'); });
   const actions = document.createElement('div'); actions.className = 'output-detail-actions'; sheet.content.append(actions);
@@ -2144,7 +2160,7 @@ function openOutputDetails(file) {
   const detail = { id: current.id, fileKey: current.fileKey, sheet, close: () => sheet.close(), update(next) {
     if (!next) { sheet.close(); return; }
     current = next; detail.id = next.id; detail.fileKey = next.fileKey || detail.fileKey; name.textContent = current.filename; download.update(current);
-    renderOutputUploadStates(statuses, current); rename.disabled = remove.disabled = Boolean(current.busy);
+    renderOutputUploadStates(statuses, current, false, sheet); rename.disabled = remove.disabled = Boolean(current.busy);
     recover.hidden = !current.renamePending; verify.hidden = current.busyReason !== 'verification';
     for (const [provider, button] of uploadButtons) button.disabled = current.uploads?.[provider]?.status === 'completed'
       || Boolean(current.busy && !(provider === 'bilibili' && current.busyReason === 'verification'));
@@ -2308,7 +2324,7 @@ function makeTaskCard(task, uploadTask) {
     card.append(track);
   }
   const footer = document.createElement('div');
-  footer.className = `task-footer${task.provider === 'cloud189' && task.status === 'unknown' ? ' recovery-actions' : ''}`;
+  footer.className = `task-footer${task.provider === 'cloud189' && task.status === 'unknown' ? ' recovery-actions' : task.provider === 'bilibili' && (task.retryOf || task.retriedBy || task.status === 'unknown') ? ' bili-actions' : ''}`;
   const left = document.createElement('span');
   left.textContent = ({ mediamtx: 'MediaMTX', hikvision: '录像机', cloud189: '189', bilibili: 'B站' })[task.source || task.provider] || task.kind || '';
   const right = document.createElement('span');
@@ -2332,6 +2348,26 @@ function makeTaskCard(task, uploadTask) {
       } catch (error) { cancel.disabled = false; notify(error.message, true); }
     });
     footer.append(cancel);
+  }
+  if (task.provider === 'bilibili' && task.status === 'unknown') {
+    const percent = task.lastProgress ?? task.progress;
+    const last = Number.isFinite(percent) && percent >= 0 && percent <= 100
+      ? percent.toFixed(1) + '%' : Number.isFinite(task.uploadedBytes) ? formatTransferBytes(task.uploadedBytes) : '未记录';
+    stateLabel.textContent = task.retried ? '已人工重投 · 原结果未知' : '投稿结果待核实';
+    const created = Date.parse(task.createdAt);
+    const when = Number.isFinite(created) ? new Date(created).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai' }) + '（北京时间）' : '';
+    detail.textContent = [[task.filename, when].filter(Boolean).join(' · '), task.interruptSignal ? '上传进程被终止（' + (task.interruptSignal === 15 ? 'SIGTERM' : 'SIGKILL') + '）' : task.message, '最后传输进度 ' + last + ' · 不会自动重复投稿',
+      task.retried ? '原记录已保留，请查看新任务。' : task.bvid ? '已有稿件号 ' + task.bvid + '，请核对稿件。'
+        : '请用原账号打开 B站创作中心 → 稿件管理，按标题和时间核对全部状态（含审核中和退回）。无法确认时请勿重投。'].filter(Boolean).join('\n');
+    if (task.recoveryAvailable && !task.retried && !task.bvid && task.uploadPhase === 'remote_started') {
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = '核对后重投';
+      retry.disabled = cloudVerificationPending.has(task.id);
+      retry.addEventListener('click', () => confirmAction('确认原账号没有这份稿件？',
+        `《${task.title || task.filename}》 · ${task.filename}。系统无法证明平台无稿。仅在已人工核对全部稿件、确认不存在时继续。将从头上传原文件并保留原记录，误判会重复投稿。`,
+        '已核对无稿，确认重投', () => recoverCloudUpload(task, 'retry')));
+      footer.append(retry);
+    }
   }
   if (task.provider === 'cloud189' && task.status === 'unknown' && !task.archivedAt) {
     const verify = document.createElement('button'); verify.type = 'button'; verify.className = 'primary-button';
@@ -2363,6 +2399,15 @@ function makeTaskCard(task, uploadTask) {
         confirmAction(`${label}？`, description, label, () => recoverCloudUpload(task, action));
       });
       footer.append(button);
+    }
+  }
+  if (task.provider === 'bilibili') {
+    for (const [id, label] of [[task.retryOf, '查看原任务'], [task.retriedBy, '查看重投任务']]) {
+      if (!id) continue;
+      const link = document.createElement('button');
+      link.type = 'button'; link.className = 'quiet-button'; link.textContent = label;
+      link.addEventListener('click', () => rememberSubmittedTask('uploads', id));
+      footer.append(link);
     }
   }
   card.append(footer); return card;
@@ -2489,8 +2534,10 @@ async function recoverCloudUpload(task, action) {
   cloudVerificationPending.add(task.id); renderTasks();
   try {
     await loadSettings();
-    const result = await api(`/console/api/uploads/cloud189/${encodeURIComponent(task.id)}/${action}`,
-      { method: 'POST', headers: { 'X-CSRF-Token': settingsCsrfToken }, body: body(action === 'retry' ? { confirmRetry: true } : {}) });
+    const bili = task.provider === 'bilibili';
+    const result = await api(bili ? `/console/api/uploads/bilibili/${encodeURIComponent(task.id)}/retry`
+      : `/console/api/uploads/cloud189/${encodeURIComponent(task.id)}/${action}`,
+      { method: 'POST', headers: { 'X-CSRF-Token': settingsCsrfToken }, body: body(bili ? { confirmedAbsentOnBilibili: true } : action === 'retry' ? { confirmRetry: true } : {}) });
     if (!result.applied) throw new Error(result.message);
     notify(result.message);
   } finally {

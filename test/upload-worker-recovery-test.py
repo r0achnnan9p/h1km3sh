@@ -67,6 +67,56 @@ class RecoveryTests(unittest.TestCase):
             return patch.object(worker, 'run_upload', return_value=subprocess.CompletedProcess([], 0, b'BV1234567890', b''))
         return patch.object(worker.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0))
 
+    def test_deploy_gate_preserves_both_queues_and_collection(self):
+        marker = self.root / '.deployment-drain'
+        marker.touch()
+        for provider in self.workers:
+            worker, file, job = self.job(provider)
+            with self.mock_success(provider) as upload:
+                self.cycle(provider)
+                upload.assert_not_called()
+                self.assertEqual(json.loads(file.read_text()), job)
+        worker, file, job = self.job('bilibili', status='completed', bvid='BV1234567890', collectionStatus='pending')
+        with patch.object(worker, 'ensure_football_collection') as collection:
+            self.cycle('bilibili')
+            collection.assert_not_called()
+            marker.unlink()
+            self.cycle('bilibili')
+            collection.assert_called_once()
+
+    def test_confirmed_retry_bound_to_source_account_and_single_claim(self):
+        binding = self.root / 'connection.json'
+        generation = 'a' * 32
+        state.save(binding, dict(version=1, generation=generation))
+        os.environ.update(HIKCLIP_UPLOAD_GENERATION_REQUIRED='1', HIKCLIP_UPLOAD_CONNECTION_FILE=str(binding))
+        stat = self.video.stat()
+        identity = dict(dev=str(stat.st_dev), ino=str(stat.st_ino), size=7, mtimeMs=stat.st_mtime_ns // 1000000)
+        worker, file, job = self.job('bilibili', status='unknown', uploadPhase='remote_started',
+                                     connectionGeneration=generation, sourceIdentity=identity, tags=['足球'],
+                                     collectionName='足球', onlySelf=True, tid=249, progress=28.6)
+        retry = lambda: worker.retry_job(job['id'])
+        with state.claim_job(file):
+            self.assertEqual(retry(), 'VERIFY_BUSY')
+        state.save(file, dict(job, bvid='BV1234567890'))
+        self.assertEqual(retry(), 'VERIFY_NOT_ELIGIBLE')
+        state.save(file, dict(job, sourceIdentity=dict(identity, ino='0')))
+        self.assertEqual(retry(), 'VERIFY_SOURCE_CHANGED')
+        state.save(file, dict(job, connectionGeneration='b' * 32))
+        self.assertEqual(retry(), 'ACCOUNT_CHANGED')
+        state.save(file, job)
+        children = [subprocess.Popen([sys.executable, str(SCRIPTS / 'biliup-worker.py'), '--retry-job', job['id']],
+                                     stdout=subprocess.PIPE) for _ in range(2)]
+        replies = [json.loads(child.communicate(timeout=5)[0]) for child in children]
+        self.assertEqual(sum(reply['code'] == 'BILI_RETRY_QUEUED' for reply in replies), 1)
+        self.assertEqual(sorted(child.returncode for child in children), [0, 2])
+        self.assertEqual(retry(), 'VERIFY_NOT_ELIGIBLE')
+        self.assertEqual(json.loads(file.read_text()), job)
+        attempt, = [json.loads(p.read_text()) for p in worker.JOBS.glob('*.json') if p != file]
+        self.assertEqual(attempt['retryOf'], job['id'])
+        self.assertEqual(attempt['sourceIdentity'], identity)
+        self.assertEqual(attempt['connectionGeneration'], generation)
+        self.assertEqual(attempt['status'], 'queued')
+
     def test_queued_and_interrupted_preflight_resume_once(self):
         for provider in self.workers:
             for status, phase in [('queued', 'queued'), ('uploading', 'preflight')]:
@@ -84,7 +134,7 @@ class RecoveryTests(unittest.TestCase):
 
     def test_ambiguous_remote_or_legacy_claim_never_replayed(self):
         cases = [('uploading', 'remote_started', False), ('uploading', None, False),
-                 ('unknown', None, False), ('queued', None, True), ('uploading', 'queued', True),
+                 ('unknown', 'preflight', False), ('unknown', None, False), ('queued', None, True), ('uploading', 'queued', True),
                  ('queued', 'preflight', True)]
         for provider in self.workers:
             for status, phase, legacy in cases:

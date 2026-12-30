@@ -115,7 +115,7 @@ const source = fs.readFileSync(new URL('../server.js', import.meta.url), 'utf8')
 const slice = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 function queueHarness(root) {
   const recoveryStore = createExportRecoveryStore(path.join(root, 'queue')), mediaJobs = createMediaJobStore(path.join(root, 'media'));
-  const context = vm.createContext({sanitizeSdkMetadata,  sanitizeDvrHttpSample, dvrHttpSampleControl: { available: () => false }, createExportQueue, recoveryStore, mediaJobs, dvrExportFailure, dvrRtspFailureDiagnostics, isDvrExportError,
+  const context = vm.createContext({ deploymentDrain: () => () => false, downloadsDir: "/fixture", sanitizeSdkMetadata,  sanitizeDvrHttpSample, dvrHttpSampleControl: { available: () => false }, createExportQueue, recoveryStore, mediaJobs, dvrExportFailure, dvrRtspFailureDiagnostics, isDvrExportError,
     console, getAllDevices: () => ({ devices: [] }), consoleUploadJobs: () => [], uploadQueue: { activeCount: () => 0 }, cloud189Queue: { activeCount: () => 0 }, readConsoleSettings: () => ({}), consoleIntegrations: () => ({}),
     recordTaskOutcome() {},
   });

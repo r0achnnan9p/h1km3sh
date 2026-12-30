@@ -36,3 +36,44 @@ test('retry/archive require explicit confirmation and archived cards offer resto
   assert.deepEqual(buttons(sandbox.makeTaskCard({ ...task, archivedAt: '2026-10-01' }, true)).map(button => button.textContent), ['恢复记录']);
   assert.deepEqual(buttons(sandbox.makeTaskCard({ ...task, recoveryAvailable: false }, true)).map(button => button.textContent), ['核实结果']);
 });
+
+test('B站中断保留末次百分比，仅明确确认无稿后发出重投请求', async () => {
+  let confirmation, calls = 0;
+  const sandbox = { document: { createElement: element }, cloudVerificationPending: new Set(), taskStageLabel: () => '', statusText: s => s,
+    taskProgressPresentation: () => ({ show: false }), uploadProgressCaption: () => '', renderTasks() {}, loadSettings: async () => {}, settingsCsrfToken: 'csrf', body: JSON.stringify,
+    confirmAction: (...args) => confirmation = args, notify() {}, refreshState: async () => {}, refreshOutputs: async () => {},
+    api: async (url, options) => {
+      calls++;
+      assert.equal(url, '/console/api/uploads/bilibili/uuid/retry');
+      assert.deepEqual(JSON.parse(options.body), { confirmedAbsentOnBilibili: true });
+      return { applied: true };
+    } };
+  vm.createContext(sandbox); vm.runInContext(fn, sandbox);
+  const task = { id: 'uuid', provider: 'bilibili', status: 'unknown', recoveryAvailable: true,
+    uploadPhase: 'remote_started', filename: 'fixture.mp4', message: '上传进程中断', progress: 28.6 };
+  const card = sandbox.makeTaskCard(task, true);
+  assert.match(card.children[1].textContent, /上传进程中断.*28\.6%.*不会自动重复投稿/s);
+  buttons(card)[0].events.click();
+  assert.equal(calls, 0);
+  assert.match(confirmation[2], /已核对无稿/);
+  await confirmation[3]();
+  assert.equal(calls, 1);
+  for (const patch of [{ bvid: 'BV1234567890' }, { retried: true }, { status: 'completed' }, { recoveryAvailable: false }])
+    assert.equal(buttons(sandbox.makeTaskCard({ ...task, ...patch }, true)).length, 0);
+});
+
+test('人工重投历史与新进度可双向定位，旧任务不再给出重投按钮', () => {
+  const jumps = [];
+  const sandbox = { document: { createElement: element }, taskStageLabel: () => '', statusText: s => s,
+    taskProgressPresentation: () => ({ show: false }), uploadProgressCaption: () => '',
+    rememberSubmittedTask: (...args) => jumps.push(args) };
+  vm.createContext(sandbox); vm.runInContext(fn, sandbox);
+  const original = sandbox.makeTaskCard({ id: 'a', provider: 'bilibili', status: 'unknown', progress: 28.6,
+    retried: true, retriedBy: 'b', recoveryAvailable: true, uploadPhase: 'remote_started' }, true);
+  const retry = sandbox.makeTaskCard({ id: 'b', provider: 'bilibili', status: 'uploading', progress: 37, retryOf: 'a' }, true);
+  assert.deepEqual(buttons(original).map(b => b.textContent), ['查看重投任务']);
+  assert.deepEqual(buttons(retry).map(b => b.textContent), ['查看原任务']);
+  buttons(original)[0].events.click();
+  buttons(retry)[0].events.click();
+  assert.deepEqual(jumps, [['uploads', 'b'], ['uploads', 'a']]);
+});

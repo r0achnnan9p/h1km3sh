@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import { mountCloud189Verification } from '../lib/cloud189-verification.js';
+import { mountCloud189Verification, mountRecovery } from '../lib/cloud189-verification.js';
 import { createConsoleGateway } from '../lib/console-gateway.js';
 import { createStatusPasswordHash } from '../lib/gateway-security.js';
 import { CONSOLE_CONFIG_OWNER } from '../lib/console-config.js';
@@ -12,6 +12,9 @@ async function fixture(t) {
   const app = express(); app.use(express.json());
   mountCloud189Verification(app, { queue: { get: () => ({ id, provider: 'cloud189', status: 'unknown', uploadPhase: 'remote_started' }) },
     verify: async (selected, isActive) => { calls++; assert.equal(selected,id); assert.equal(isActive(),true); return {ok:true,code:'CLOUD_REMOTE_VERIFIED'}; },
+    preparationOnly: () => preparation, canWrite: () => ready });
+  mountRecovery(app, 'bilibili', { queue: { get: () => ({ id, status: 'unknown', uploadPhase: 'remote_started' }) },
+    recover: async () => { calls++; return { ok: true, code: 'BILI_RETRY_QUEUED' }; },
     preparationOnly: () => preparation, canWrite: () => ready });
   app.get('/console/api/settings', (req,res) => res.json({csrfToken:req[CONSOLE_CONFIG_OWNER].csrfToken}));
   const origin = 'https://owner.example';
@@ -78,4 +81,18 @@ test('recovery actions share V3 owner Origin CSRF and explicit retry confirmatio
   job = { ...job, status: 'unknown', archivedAt: '2026-10-01' };
   assert.equal((await fetch(`${base}/console/api/uploads/cloud189/${id}/retry`, { method: 'POST', headers, body: '{"confirmRetry":true}' })).status, 409);
   assert.deepEqual(recoveryCalls, ['retry', 'archive', 'restore']);
+});
+
+test('B站重投需要原账号无稿的独立人工确认，不能套用云盘确认字段', async t => {
+  const f = await fixture(t);
+  const post = body => fetch(f.base + `/console/api/uploads/bilibili/${id}/retry`, {
+    method: 'POST', headers: f.headers, body: JSON.stringify(body),
+  });
+  for (const body of [{}, { confirmRetry: true }, { confirmedAbsentOnBilibili: false },
+    { confirmedAbsentOnBilibili: true, filename: 'other.mp4' }]) assert.equal((await post(body)).status, 400);
+  assert.equal(f.calls(), 0);
+  const result = await (await post({ confirmedAbsentOnBilibili: true })).json();
+  assert.equal(result.code, 'BILI_RETRY_QUEUED');
+  assert.equal(result.verified, false);
+  assert.equal(f.calls(), 1);
 });

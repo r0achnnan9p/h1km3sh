@@ -9,3 +9,5 @@ Review [the environment example](../deploy/native/app.env.example) and [systemd 
 HIKCLIP_PREPARATION_ONLY=0 commissions the operator's own isolated instance. Do not copy another deployment's source credentials, recording archive, queues or account state. SDK activation additionally requires a validated release-local manifest and explicit recorder UUIDs; see [SDK instructions](hik-sdk.md). Upload capability requires a separately installed managed manifest and explicit account authorization; see [managed uploads](managed-uploads.md).
 
 Local offline checks: `node --test test/native-start.test.js test/native-listener.test.js test/native-unit.test.js test/sdk-runtime-profile.test.js`. These do not prove Linux service installation, real-recorder behavior or production readiness.
+
+Before wiring an external publisher or rollback command, follow the [first maintenance window and native drain procedure](background-service.md#linux-原生实例切版与回滚). Installing the unit template alone does not guard restarts.
