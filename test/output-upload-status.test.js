@@ -47,3 +47,14 @@ test('合法 JSON 的 null/数组/标量坏记录不会拖垮成片库', t => {
     fs.writeFileSync(corrupt,value); assert.deepEqual(h.states(),[{status:'unknown'}]);
   }
 });
+
+test('人工重投只替代对应未知记录的成片状态，保留其他未决记录', t => {
+  const h = setup(t);
+  const base = { filename: 'clip.mp4', sourceIdentity: h.sourceIdentity };
+  h.add({ ...base, id: 'original', status: 'unknown', lastProgress: 28.6 });
+  assert.deepEqual(h.states(), [{ status: 'unknown', progress: 28.6 }]);
+  h.add({ ...base, id: 'retry', retryOf: 'original', status: 'completed' });
+  assert.deepEqual(h.states(), [{ status: 'completed' }]);
+  h.add({ ...base, id: 'other', status: 'unknown' });
+  assert.deepEqual(h.states(), [{ status: 'unknown' }]);
+});

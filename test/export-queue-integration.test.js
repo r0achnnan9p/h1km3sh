@@ -19,7 +19,7 @@ function harness({ records = [], reconciled = [], reservedNames = [], previewCle
   const calls = [], gates = [], persisted = [];
   let hook, stopHandler, stopPaths, previewsStopped = 0;
   const pipeline = options => { calls.push(options); const gate = deferred(); gates.push(gate); return gate.promise; };
-  const context = vm.createContext({ curlDigest() {}, sdkEnabled: sdk ? () => true : sdkEnabled, sanitizeSdkMetadata, sdkDownloadMp4: options => { options.onProgress(null, 'SDK 正在取流'); return pipeline(options); },  app: { use() {}, post(paths, fn) { stopPaths = paths; stopHandler = fn; } }, createExportQueue, crypto, path, compactToMs, compactToDisplay,
+  const context = vm.createContext({ deploymentDrain: () => () => false, curlDigest() {}, sdkEnabled: sdk ? () => true : sdkEnabled, sanitizeSdkMetadata, sdkDownloadMp4: options => { options.onProgress(null, 'SDK 正在取流'); return pipeline(options); },  app: { use() {}, post(paths, fn) { stopPaths = paths; stopHandler = fn; } }, createExportQueue, crypto, path, compactToMs, compactToDisplay,
     deviceCacheKey, deviceEndpointIdentity, deviceRtspAuthority, normalizeDeviceEndpoint, dvrExportError, dvrExportFailure, isDvrExportError, CAMERA_JOB, TASK_RESERVATION, TASK_COMPLETION, RECOVERED_TASK, EXPORT_TERMINAL, AbortController, Map, Date, Promise,
     console: { log() {}, error() {} }, setTimeout: () => ({ unref() {} }),
     setProgressStatusHook: fn => { hook = fn; }, getSchedules: () => [],

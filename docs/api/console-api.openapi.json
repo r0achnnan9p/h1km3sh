@@ -2486,6 +2486,92 @@
         }
       }
     },
+    "/console/api/uploads/bilibili/{id}/retry": {
+      "post": {
+        "operationId": "bilibiliRetry",
+        "tags": [
+          "uploads"
+        ],
+        "summary": "人工核对原账号无稿后确认重投",
+        "description": "仅适用于无 BV、原账号和文件身份未变、未经重投、状态为 unknown 且 uploadPhase 为 remote_started 的任务；需要 v3 会话。",
+        "security": [
+          {
+            "consoleSession": []
+          }
+        ],
+        "x-hikclip-owner": "core",
+        "x-hikclip-csrf": true,
+        "x-hikclip-same-origin": true,
+        "x-hikclip-config-owner": true,
+        "x-hikclip-kind": "json",
+        "x-hikclip-range": false,
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9-]{36}$"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/XCsrfToken"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "confirmedAbsentOnBilibili"
+                ],
+                "properties": {
+                  "confirmedAbsentOnBilibili": {
+                    "const": true
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "操作结果；`code` 为领域结果码，不是错误码。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["success", "applied", "verified", "code", "message"],
+                  "properties": {
+                    "success": { "const": true },
+                    "applied": { "const": true },
+                    "verified": { "const": false },
+                    "code": { "const": "BILI_RETRY_QUEUED" },
+                    "message": { "type": "string" }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Error400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Error401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Error403"
+          },
+          "409": {
+            "$ref": "#/components/responses/Error409"
+          }
+        }
+      }
+    },
     "/console/api/uploads/cloud189/{id}/retry": {
       "post": {
         "operationId": "cloud189Retry",
@@ -6061,6 +6147,11 @@
         "type": "object",
         "required": [],
         "properties": {
+          "lastProgress": { "type": "number", "minimum": 0, "maximum": 100, "description": "B站最后一次可测传输百分比，不代表投稿成功。" },
+          "interruptSignal": { "enum": [9, 15], "description": "仅在子进程返回明确的终止信号时提供。" },
+          "recoveryAvailable": { "type": "boolean", "description": "B站仅在原账号可用且记录允许人工确认时展示入口，提交时再次校验。" },
+          "retried": { "type": "boolean" },
+          "retryOf": { "type": "string", "description": "人工重投对应的原任务 ID。" },
           "id": {
             "type": "string"
           },

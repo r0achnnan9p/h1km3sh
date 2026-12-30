@@ -2086,6 +2086,7 @@ function renderOutputUploadStates(parent, file, compact = false) {
     const labels = { none: '无记录', draft: '未提交', queued: '排队中', uploading: '上传中', completed: '已上传', failed: '失败', unknown: '待核实' };
     const row = document.createElement('span'); row.className = 'output-upload-state'; row.dataset.status = status;
     row.title = `${label}：${fact ? labels[status] || labels.unknown : '状态未读取'}`;
+    if (provider === 'bilibili' && status === 'unknown' && Number.isFinite(fact?.progress)) row.title += ' · 最后传输 ' + fact.progress.toFixed(1) + '%';
     row.setAttribute('aria-label', row.title);
     row.innerHTML = iconSvg(icon, provider === 'cloud189' ? 'provider-wordmark' : '') + (['failed', 'unknown'].includes(status) ? iconSvg('warning') : '');
     if (!compact) { const text = document.createElement('span'); text.textContent = row.title; row.append(text); }
@@ -2308,7 +2309,7 @@ function makeTaskCard(task, uploadTask) {
     card.append(track);
   }
   const footer = document.createElement('div');
-  footer.className = `task-footer${task.provider === 'cloud189' && task.status === 'unknown' ? ' recovery-actions' : ''}`;
+  footer.className = `task-footer${uploadTask && task.status === 'unknown' ? ' recovery-actions' : ''}`;
   const left = document.createElement('span');
   left.textContent = ({ mediamtx: 'MediaMTX', hikvision: '录像机', cloud189: '189', bilibili: 'B站' })[task.source || task.provider] || task.kind || '';
   const right = document.createElement('span');
@@ -2332,6 +2333,24 @@ function makeTaskCard(task, uploadTask) {
       } catch (error) { cancel.disabled = false; notify(error.message, true); }
     });
     footer.append(cancel);
+  }
+  if (task.provider === 'bilibili' && task.status === 'unknown') {
+    const percent = task.lastProgress ?? task.progress;
+    const last = Number.isFinite(percent) && percent >= 0 && percent <= 100
+      ? percent.toFixed(1) + '%' : Number.isFinite(task.uploadedBytes) ? formatTransferBytes(task.uploadedBytes) : '未记录';
+    stateLabel.textContent = task.retried ? '已人工重投 · 原结果未知' : '投稿结果待核实';
+    detail.textContent = [task.interruptSignal ? '上传进程被终止（' + (task.interruptSignal === 15 ? 'SIGTERM' : 'SIGKILL') + '）' : task.message, '最后传输进度 ' + last + ' · 不会自动重复投稿',
+      task.retried ? '原记录已保留，请查看新任务。' : task.bvid ? '已有稿件号 ' + task.bvid + '，请核对稿件。'
+        : '请用原账号打开 B站创作中心 → 稿件管理，按标题和时间核对全部状态（含审核中和退回）。无法确认时请勿重投。'].filter(Boolean).join('\n');
+    if (task.recoveryAvailable && !task.retried && !task.bvid && task.uploadPhase === 'remote_started') {
+      const retry = document.createElement('button');
+      retry.type = 'button'; retry.className = 'quiet-button'; retry.textContent = '核对后重投';
+      retry.disabled = cloudVerificationPending.has(task.id);
+      retry.addEventListener('click', () => confirmAction('确认原账号没有这份稿件？',
+        `《${task.title || task.filename}》 · ${task.filename}。系统无法证明平台无稿。仅在已人工核对全部稿件、确认不存在时继续。将从头上传原文件并保留原记录，误判会重复投稿。`,
+        '已核对无稿，确认重投', () => recoverCloudUpload(task, 'retry')));
+      footer.append(retry);
+    }
   }
   if (task.provider === 'cloud189' && task.status === 'unknown' && !task.archivedAt) {
     const verify = document.createElement('button'); verify.type = 'button'; verify.className = 'primary-button';
@@ -2489,8 +2508,10 @@ async function recoverCloudUpload(task, action) {
   cloudVerificationPending.add(task.id); renderTasks();
   try {
     await loadSettings();
-    const result = await api(`/console/api/uploads/cloud189/${encodeURIComponent(task.id)}/${action}`,
-      { method: 'POST', headers: { 'X-CSRF-Token': settingsCsrfToken }, body: body(action === 'retry' ? { confirmRetry: true } : {}) });
+    const bili = task.provider === 'bilibili';
+    const result = await api(bili ? `/console/api/uploads/bilibili/${encodeURIComponent(task.id)}/retry`
+      : `/console/api/uploads/cloud189/${encodeURIComponent(task.id)}/${action}`,
+      { method: 'POST', headers: { 'X-CSRF-Token': settingsCsrfToken }, body: body(bili ? { confirmedAbsentOnBilibili: true } : action === 'retry' ? { confirmRetry: true } : {}) });
     if (!result.applied) throw new Error(result.message);
     notify(result.message);
   } finally {

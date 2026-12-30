@@ -39,7 +39,7 @@ import { isOutputFilename } from './lib/output-files.js';
 import { listOutputLibrary, resolveLibraryOutput, deleteLibraryOutput, outputId, captureOutputSource, outputSourceUnchanged } from './lib/output-library.js';
 import { listDvrCache, cleanCompletedDvrCache } from './lib/cache-cleaner.js';
 import { createUploadQueue } from './lib/match-workflow.js';
-import { mountCloud189Verification } from './lib/cloud189-verification.js';
+import { mountCloud189Verification, mountRecovery } from './lib/cloud189-verification.js';
 import { createCloud189Queue } from './lib/cloud189-queue.js';
 import { createUploadSettingsStore, readUploadIntegrations, uploadTitle, mountUploadSettings } from './lib/console-upload-settings.js';
 import { createManagedUploadSupervisor, verifyManagedUploadTools, uploadAccountReady } from './lib/managed-upload-supervisor.js';
@@ -68,6 +68,7 @@ import { createExportRecoveryStore, acquireExportLease, EXPORT_TERMINAL, RECOVER
 import { createOutputRenameJournal } from './lib/output-rename-journal.js';
 import { renameManagedOutputFile } from './lib/managed-output-rename.js';
 import { publishExport, reconcilePublications } from './lib/export-publication.js';
+import { deploymentDrain } from './lib/deployment-drain.js';
 import { createExportQueue, CAMERA_JOB, TASK_RESERVATION, TASK_COMPLETION } from './lib/export-queue.js';
 import { prepareCameraJob } from './lib/camera-jobs.js';
 import { prepareConsoleExport } from './lib/console-export.js';
@@ -154,6 +155,7 @@ const recoveryBlockerId = crypto.randomUUID();
 const activeTasks = new Map();
 let previewSettlement = Promise.resolve(), consoleDvrHls, consoleDvrSdk;
 const exportQueue = createExportQueue({
+  paused: () => deploymentPaused(),
   onCancel: task => recoveryStore.cancel(task),
   onState(task, status, queuePosition) {
     Object.assign(task, { status, queuePosition, progress: status === 'queued' ? null : 0,
@@ -200,6 +202,7 @@ const exportQueue = createExportQueue({
     recordTaskOutcome(activeTasks.get(task.taskId));
   },
 });
+const deploymentPaused = deploymentDrain(downloadsDir, exportQueue);
 
 // A read-only secondary instance must never mutate the active owner's files or uploads.
 app.use((req, res, next) => {
@@ -563,6 +566,10 @@ const uploadAccounts = createUploadAccountManager({
 });
 managedUploads.start();
 mountUploadAccounts(app, { manager: uploadAccounts });
+mountRecovery(app, 'bilibili', { queue: uploadQueue,
+  recover: (_, id, active) => managedUploads.retryBilibili(id, active),
+  preparationOnly: () => process.env.HIKCLIP_PREPARATION_ONLY === '1',
+  canWrite: () => managedUploadCapability && exportRecoveryBlocked === null && !deploymentPaused() });
 mountCloud189Verification(app, { queue: cloud189Queue, verify: managedUploads.verifyCloud189, recover: managedUploads.recoverCloud189,
   canWrite: () => managedUploadCapability && exportRecoveryBlocked === null });
 mountUploadCover(app, { store: uploadCover, canWrite: () => exportRecoveryBlocked === null, onChange: () => managedUploads.reconcile() });

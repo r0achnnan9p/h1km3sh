@@ -1,3 +1,4 @@
+# Switch/restart and rollback via scripts/drain-deploy.py (docs/background-service.md).
 # Replace @INSTANCE@ after choosing a name. Review and install manually on an isolated operator-owned host.
 [Unit]
 Description=Independent native staging application

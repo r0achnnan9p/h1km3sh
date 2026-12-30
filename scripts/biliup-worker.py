@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """主机执行 Rust biliup；与 MCP 服务通过私有文件队列通信，不开放端口。"""
 import json
+import sys
 import os
 from pathlib import Path
 import re
@@ -13,7 +14,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from upload_worker_state import connection_matches, PreflightUnavailable, account_lock, named_lock, claim_job, save, source_matches, subprocess_claim, timestamp, wait_before_upload
+from upload_worker_state import deployment_paused, connection_matches, PreflightUnavailable, account_lock, named_lock, claim_job, save, source_matches, subprocess_claim, timestamp, wait_before_upload
 
 ROOT = Path(os.environ['HIKVISION_DOWNLOADS_DIR']).resolve()
 JOBS = ROOT / 'biliup_work' / 'jobs'
@@ -153,6 +154,8 @@ class UploadProgress:
         if self.job.get('stage') == 'submitting' and update['stage'] == 'uploading':
             return
         stage_changed = self.job.get('stage') != update['stage']
+        if update.get('progress') is not None:
+            self.job['lastProgress'] = update['progress']
         self.job.update(update, progressUpdatedAt=int(time.time() * 1000))
         self.dirty = True
         self.flush(force=stage_changed)
@@ -374,8 +377,7 @@ def ensure_football_collection(bvid, title):
         raise RuntimeError('合集接口返回成功，但未查到该视频')
 
 
-def upload(file, job):
-    job['preflightComponent'] = 'source'
+def checked_video(job):
     filename = job['filename']
     relative = Path(filename)
     allowed = (len(relative.parts) == 1 or
@@ -385,6 +387,55 @@ def upload(file, job):
         raise ValueError('无效视频路径')
     if not video.is_file() or not source_matches(video, job):
         raise ValueError('成品已改名、删除或修改，请重新准备投稿')
+    return video
+
+
+def retry_job(job_id):
+    if str(uuid.UUID(job_id)) != job_id or os.environ.get('HIKCLIP_UPLOAD_GENERATION_REQUIRED') != '1':
+        return 'VERIFY_NOT_ELIGIBLE'
+    file = JOBS / (job_id + '.json')
+    with account_lock(JOBS.parent) as available, claim_job(file) as claimed:
+        if not available or not claimed or deployment_paused(ROOT):
+            return 'VERIFY_BUSY'
+        job = json.loads(file.read_text(encoding='utf-8'))
+        if (job.get('id') != job_id or job.get('status') != 'unknown'
+                or job.get('uploadPhase') != 'remote_started' or job.get('bvid')
+                or job.get('collectionStatus') or job.get('archivedAt')
+                or not job.get('sourceIdentity') or job.get('onlySelf') is not True
+                or job.get('tid') != 249):
+            return 'VERIFY_NOT_ELIGIBLE'
+        if not connection_matches(file, job):
+            return 'ACCOUNT_CHANGED'
+        try:
+            checked_video(job)
+        except (OSError, ValueError):
+            return 'VERIFY_SOURCE_CHANGED'
+        # One atomic publication is both the new attempt and the replay fence.
+        # Never mark the original failed or release its guard before publication.
+        records = [json.loads(other.read_text(encoding='utf-8')) for other in JOBS.glob('*.json')]
+        retried = {record.get('retryOf') for record in records if record.get('retryOf')}
+        if job_id in retried:
+            return 'VERIFY_NOT_ELIGIBLE'
+        for record in records:
+            if record.get('id') == job_id:
+                continue
+            same_source = record.get('sourceIdentity') == job['sourceIdentity']
+            if not same_source and record.get('filename') != job['filename']:
+                continue
+            if (record.get('bvid') or record.get('status') in ('completed', 'queued', 'uploading')
+                    or (record.get('status') == 'unknown' and record.get('id') not in retried)):
+                return 'VERIFY_NOT_ELIGIBLE'
+        attempt = {key: job[key] for key in ('connectionGeneration', 'sourceIdentity', 'filename',
+                   'size', 'title', 'tid', 'tags', 'onlySelf', 'collectionName')}
+        attempt.update(id=str(uuid.uuid4()), status='queued', uploadPhase='queued',
+                       retryOf=job_id, confirmedAbsentAt=timestamp(), createdAt=timestamp())
+        save(JOBS / (attempt['id'] + '.json'), attempt)
+        return 'BILI_RETRY_QUEUED'
+
+
+def upload(file, job):
+    job['preflightComponent'] = 'source'
+    video = checked_video(job)
     job['preflightComponent'] = 'cover'
     if not COVER or not Path(COVER).is_file():
         raise PreflightUnavailable('固定封面文件未配置或不存在')
@@ -416,6 +467,8 @@ def upload(file, job):
     if result.returncode != 0:
         code, detail = safe_failure(result)
         job.update(errorCode=code, errorDetail=detail, exitCode=result.returncode)
+        if result.returncode < 0:
+            job['interruptSignal'] = -result.returncode
         raise RuntimeError(detail)
     text = result.stdout.decode('utf-8', errors='replace') + result.stderr.decode('utf-8', errors='replace')
     bvid = re.search(r'BV[0-9A-Za-z]{10}', text)
@@ -472,7 +525,7 @@ def recover_job(file, job):
         return
     # Only our explicit preflight checkpoint, or a pristine legacy queue item,
     # proves the CLI never ran. Old claims/unknown states are not such proof.
-    if job.get('uploadPhase') == 'preflight' and not legacy_claim:
+    if job.get('uploadPhase') == 'preflight' and job.get('status') != 'unknown' and not legacy_claim:
         if job.get('status') != 'queued':
             job.update(status='queued', message='已恢复尚未开始上传的任务，等待自动重试', recoveredAt=timestamp())
             save(file, job)
@@ -502,7 +555,7 @@ def process_queue():
     for file in sorted(JOBS.glob('*.json')):
         try:
             with account_lock(JOBS.parent) as account_available, claim_job(file) as claimed:
-                if not account_available or not claimed:
+                if not account_available or not claimed or deployment_paused(ROOT):
                     continue
                 job = json.loads(file.read_text(encoding='utf-8'))
                 if not connection_matches(file, job):
@@ -582,4 +635,14 @@ def main():
 
 
 if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == '--retry-job':
+        try:
+            code = retry_job(sys.argv[2])
+        except Exception:
+            code = 'VERIFY_UNAVAILABLE'
+        ok = code == 'BILI_RETRY_QUEUED'
+        print(json.dumps(dict(ok=ok, code=code)))
+        raise SystemExit(0 if ok else 2)
+    if len(sys.argv) != 1:
+        raise SystemExit('Unsupported operation')
     main()
