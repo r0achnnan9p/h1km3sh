@@ -197,7 +197,7 @@ export function createCollectionFeed({ list, scroller, sentinel, makeCard, creat
   scroller.addEventListener('scroll', () => { if (visiblePanel()) { savedScroll = scroller.scrollTop; savedAnchor = captureAnchor(); } });
   const key = task => String(task.taskId || task.id);
   const active = task => !task.archivedAt && ['queued','pending','downloading','converting','uploading','stopping','reconciling'].includes(task.status);
-  const priority = task => task.archivedAt ? 3 : !task.archivedAt && ['unknown','needs-confirmation'].includes(task.status) ? 0 : active(task) ? 1 : 2;
+  const priority = task => task.archivedAt ? 3 : !task.retried && ['unknown','needs-confirmation'].includes(task.status) ? 0 : active(task) ? 1 : 2;
   function render(resumeAnchor = null) {
     const shown = visiblePanel(), scroll = shown ? scroller.scrollTop : savedScroll;
     const anchors = resumeAnchor || (shown ? captureAnchor() : savedAnchor);

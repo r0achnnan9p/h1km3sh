@@ -168,4 +168,65 @@ python3 /opt/example-next/pointers/current/scripts/drain-deploy.py --timeout 180
 - 启动及回滚版本都必须支持上述协议。首次升级旧版本没有确认能力，会超时关闭入口。首次接入须另安排无业务维护窗口，先隔离请求、定时入口和所有队列生产者，等全部未完成任务及合集处理清空，再更换旧版本。不要在有任务时降级到不识别标记的版本。
 - 直接 systemctl、服务异常退出、账号变更、外部脚本绕开入口均不受保护。若部署进程异常消失，标记会保留以阻止领取。先确认部署及回滚已结束、当前版本和实例健康，再由管理员清理该实例的遗留标记和对应确认文件。不要删除任何 provider.lock 或任务锁。
 
-B站中断后在任务 → 上传查看最后传输进度。进度只衡量文件传输。请登录原账号的创作中心，按标题、时间、视频内容核对稿件管理全部状态，含审核中、退回和仅自己可见。列表有延迟或无法确定时不要重投。只有已确认无稿，且原账号绑定和原文件身份仍可验证的托管任务，才可从原记录选择“核对后重投”并再次明确确认。系统不通过列表缺失推断无稿。已有 BV 的任务仅恢复核对和合集处理。历史记录没有信号证据时只能显示进程中断，不能推断具体部署原因。
+### 从无排空协议的版本首次接入
+
+**仅合并、安装新文件或修改 unit 注释不会保护现有服务。** 私有发布器不在本仓库。以下是 Linux 单实例接入步骤，需在已获授权的维护窗口由运维执行。先准备新版本，保持当前指针、运行环境和服务不变。
+
+1. 暂停自动发布、自动回滚与其他会重启该 unit 的任务。核对 `systemctl show "$UNIT" -p MainPID -p WorkingDirectory -p ControlGroup` 和目标实例的环境文件，确认实际目录与以下变量一致。不要把含密钥的环境文件输出到日志。确认运行的是关闭 scheduler 的 native-start，且没有独立旧 worker、其他导出进程或直接写队列的任务。
+2. 将控制台网关置于维护状态，阻断所有外部写入，包括已登录用户、直连入口及后台生产者。等已进入的请求返回，停止人工操作，保持旧服务运行直至现有任务自然结束。无法保证生产者隔离时取消首次切换。旧版本不会响应排空标记，单次查询不能替代隔离。
+3. 在上述隔离持续生效时，按实际路径设置变量，在同一 Bash 会话执行下列只读检查。还需从控制台只读状态确认两个活动计数为零，并核对没有正在清理的导出或正在运行的上传子进程。检查遇到任务、锁竞争、目录错误或损坏记录时停止，保持旧服务运行，排查后重新检查。不要清空队列或将 unknown 改为失败。
+
+```bash
+set -euo pipefail
+UNIT=example-next.service
+CURRENT=/opt/example-next/pointers/current
+DATA=/var/lib/example-next/data
+DOWNLOADS=/var/lib/example-next/downloads
+systemctl is-active --quiet "$UNIT"
+test "$(realpath "$CURRENT")" = "$(realpath "$(systemctl show "$UNIT" -p WorkingDirectory --value)")"
+python3 - "$DATA" "$DOWNLOADS" <<'PY'
+import fcntl, json, sys
+from pathlib import Path
+data, root = map(Path, sys.argv[1:])
+if not data.is_dir() or not root.is_dir() or not (data / 'export-queue').is_dir() or (root / '.deployment-drain').exists():
+    sys.exit('检查目录和既有排空标记')
+locks = []
+for provider in ('biliup_work', 'cloud189_work'):
+    work = root / provider
+    if not work.exists():
+        continue
+    lock = work / 'provider.lock'
+    if lock.exists():
+        locks.append(lock.open('rb'))
+        fcntl.flock(locks[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+    for file in (work / 'jobs').iterdir():
+        if file.suffix != '.json':
+            continue
+        job = json.loads(file.read_text())
+        if job['status'] not in ('completed', 'error', 'failed', 'cancelled', 'draft', 'unknown'):
+            sys.exit('上传尚未结束')
+        if job.get('collectionStatus') in ('pending', 'error') or (job['status'] == 'unknown' and job.get('bvid')):
+            sys.exit('BV 核实或合集尚未结束')
+for file in (data / 'export-queue').iterdir():
+    if file.suffix != '.json':
+        continue
+    if json.loads(file.read_text())['task']['status'] not in ('completed', 'error', 'cancelled'):
+        sys.exit('导出尚未结束')
+print('持久化队列与锁检查通过，继续保持维护隔离')
+PY
+```
+
+4. 仅在检查通过且隔离未解除时，首次按主机原有的可信同步发布流程切到支持排空的版本。保持隔离，执行下列验收。预先将 `EXPECTED_SHA` 设置为批准的 40 位目标提交；网关绑定指定内网地址时将 `GATEWAY_IP` 设为该地址。验收失败继续隔离，在确认空闲后按原维护流程回退。若回到旧版，排空保护也随之失效。
+
+```bash
+cd "$CURRENT"
+/usr/local/bin/node scripts/native-health.js "$UNIT" "${EXPECTED_SHA:?缺少目标提交}" "${GATEWAY_IP:-127.0.0.1}"
+python3 scripts/drain-deploy.py --timeout 30 "$DOWNLOADS" "$UNIT" -- /usr/bin/true
+test ! -e "$DOWNLOADS/.deployment-drain"
+```
+
+5. 将前文的排空调用写入**主机实际发布与独立回滚入口**，把原同步命令及参数原样放在 `--` 之后。将包装器退出码直接返回流水线，禁止超时后兜底重启。确认自动回滚目标同样支持协议。用无副作用的 `/usr/bin/true` 代替实际切版命令走一遍外部入口，核对服务 PID 未变、标记释放、流水线能传播失败后再开放写入和自动发布。首次接入没有兼容回滚版本时，禁用自动降级，旧版回退仍须完整维护隔离。
+
+### B站人工核对
+
+在成片页点“B站待核实 · 查看原任务”，或在任务 → 上传查看最后传输进度。进度只衡量文件传输。请登录原账号的创作中心，按标题、时间、视频内容核对稿件管理全部状态，含审核中、退回和仅自己可见。列表有延迟或无法确定时不要重投。只有已确认无稿，且原账号绑定和原文件身份仍可验证的托管任务，才可从原记录选择“核对后重投”并再次明确确认。系统不通过列表缺失推断无稿。已有 BV 的任务仅恢复核对和合集处理。历史记录没有信号证据时只能显示进程中断，不能推断具体部署原因。

@@ -6151,6 +6151,7 @@
           "interruptSignal": { "enum": [9, 15], "description": "仅在子进程返回明确的终止信号时提供。" },
           "recoveryAvailable": { "type": "boolean", "description": "B站仅在原账号可用且记录允许人工确认时展示入口，提交时再次校验。" },
           "retried": { "type": "boolean" },
+          "retriedBy": { "type": "string", "description": "由此原任务人工确认创建的新任务 ID。" },
           "retryOf": { "type": "string", "description": "人工重投对应的原任务 ID。" },
           "id": {
             "type": "string"
@@ -6437,7 +6438,19 @@
               "string",
               "null"
             ],
-            "description": "export / rename / upload / 天翼云盘原因，或 null。"
+            "description": "export / rename / upload / bilibili-verification（B站待核实，禁止普通上传）/ 天翼云盘原因，或 null。"
+          },
+          "bilibiliPending": {
+            "type": "array",
+            "description": "占用该成片路径的未决B站原任务，按 id 定位。仅供核对，不能授权重投。",
+            "items": {
+              "type": "object",
+              "required": ["id"],
+              "properties": {
+                "id": { "type": "string" },
+                "progress": { "type": "number", "minimum": 0, "maximum": 100 }
+              }
+            }
           },
           "uploads": {
             "type": "object",

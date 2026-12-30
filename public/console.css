@@ -436,6 +436,7 @@ input[type='file']::file-selector-button { min-height: 32px; margin-right: 9px; 
 .playback-quick-controls { display: grid; grid-template-columns: minmax(110px, 1.2fr) minmax(90px, 1fr) auto; align-items: center; gap: 8px; min-width: 0; width: min(100%, 560px); }
 #quick-camera-select, #quick-source-select { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; margin: 0; font-size: var(--text-input); text-overflow: ellipsis; }
 .playback-quick-controls .playback-context { margin: 0; }
+.task-footer.bili-actions { flex-wrap: wrap; }
 .task-footer.recovery-actions { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .task-footer.recovery-actions > span:first-child { grid-column: 1 / -1; white-space: nowrap; }
 .task-footer.recovery-actions > span:nth-child(2):empty { display: none; }
@@ -650,7 +651,12 @@ body:is([data-view="library"], [data-view="tasks"]) .views { display: flex; flex
 .output-detail-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 16px; }
 .console-app .output-detail-actions > .ui-icon-button { display: flex; flex-direction: column; justify-content: center; gap: var(--space-1); width: 100%; min-height: 64px; padding: var(--space-2) var(--space-1); font-size: var(--text-footnote); line-height: 1.35; }
 .output-detail-actions > .ui-icon-button span { white-space: nowrap; }
-.output-upload-statuses { display: flex; gap: 8px; min-height: 0; }
+.output-upload-statuses { display: flex; flex-wrap: wrap; gap: 8px; min-height: 0; }
+.output-card > .output-upload-statuses { grid-column: 1 / -1; }
+.output-upload-statuses .quiet-button, .output-detail-statuses .quiet-button {
+  max-width: 100%; white-space: normal; overflow-wrap: anywhere; color: var(--warning);
+  font-size: var(--text-footnote); padding-inline: var(--space-2);
+}
 .output-upload-statuses:empty, .output-upload-statuses[hidden] { display: none; }
 .output-rename-icon { display: none; }
 .output-card.output-renamed { background-color: var(--tint); }

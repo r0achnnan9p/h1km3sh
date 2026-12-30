@@ -346,3 +346,28 @@ test('session reset aborts pending submission, cancels held replay controls and 
   assert.equal(controller.signal.aborted, true); assert.equal(pending.silent, true);
   assert.deepEqual(reasons, ['playback-changed']); assert.equal(h.context.pendingTaskFocus, null);
 });
+
+test('手机与桌面成片待核实入口可见，按记录 ID 进入上传页签，轮询后不指向旧记录', async () => {
+  const h = harness(), calls = [];
+  h.context.rememberSubmittedTask = (...args) => calls.push(args);
+  h.context.openTaskPage = kind => calls.push(kind);
+  const file = h.state.outputs[0];
+  Object.assign(file, { busy: true, busyReason: 'bilibili-verification', bilibiliPending: [{ id: 'old', progress: 28.6 }] });
+  h.context.renderOutputs();
+  const card = h.$('output-list').children[0];
+  const action = node => node.textContent.includes('查看原任务');
+  assert.match(card.find(action).textContent, /B站待核实.*28\.6%/);
+  await card.find(action).click();
+  assert.deepEqual(calls, [['uploads', 'old'], 'uploads']);
+  const dialog = new Element('dialog'), content = new Element();
+  h.context.openDialog = () => ({ dialog, content, close: () => dialog.emit('close') });
+  await card.find(node => node.className === 'output-name').click();
+  assert.equal(content.find(node => node.className === 'output-detail-actions').children[2].disabled, true);
+  file.bilibiliPending = [{ id: 'other' }];
+  h.context.renderOutputs();
+  await content.find(action).click();
+  assert.deepEqual(calls.slice(-2), [['uploads', 'other'], 'uploads']);
+  Object.assign(file, { busyReason: 'upload', bilibiliPending: undefined });
+  h.context.renderOutputs();
+  assert.ok(!card.find(action));
+});

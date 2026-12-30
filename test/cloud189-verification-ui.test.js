@@ -61,3 +61,19 @@ test('B站中断保留末次百分比，仅明确确认无稿后发出重投请�
   for (const patch of [{ bvid: 'BV1234567890' }, { retried: true }, { status: 'completed' }, { recoveryAvailable: false }])
     assert.equal(buttons(sandbox.makeTaskCard({ ...task, ...patch }, true)).length, 0);
 });
+
+test('人工重投历史与新进度可双向定位，旧任务不再给出重投按钮', () => {
+  const jumps = [];
+  const sandbox = { document: { createElement: element }, taskStageLabel: () => '', statusText: s => s,
+    taskProgressPresentation: () => ({ show: false }), uploadProgressCaption: () => '',
+    rememberSubmittedTask: (...args) => jumps.push(args) };
+  vm.createContext(sandbox); vm.runInContext(fn, sandbox);
+  const original = sandbox.makeTaskCard({ id: 'a', provider: 'bilibili', status: 'unknown', progress: 28.6,
+    retried: true, retriedBy: 'b', recoveryAvailable: true, uploadPhase: 'remote_started' }, true);
+  const retry = sandbox.makeTaskCard({ id: 'b', provider: 'bilibili', status: 'uploading', progress: 37, retryOf: 'a' }, true);
+  assert.deepEqual(buttons(original).map(b => b.textContent), ['查看重投任务']);
+  assert.deepEqual(buttons(retry).map(b => b.textContent), ['查看原任务']);
+  buttons(original)[0].events.click();
+  buttons(retry)[0].events.click();
+  assert.deepEqual(jumps, [['uploads', 'b'], ['uploads', 'a']]);
+});

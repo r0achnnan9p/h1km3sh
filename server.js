@@ -38,6 +38,7 @@ import { mountOutputThumbnails } from './lib/output-thumbnails.js';
 import { isOutputFilename } from './lib/output-files.js';
 import { listOutputLibrary, resolveLibraryOutput, deleteLibraryOutput, outputId, captureOutputSource, outputSourceUnchanged } from './lib/output-library.js';
 import { listDvrCache, cleanCompletedDvrCache } from './lib/cache-cleaner.js';
+import { uploadHistory } from './lib/console-task-counts.js';
 import { createUploadQueue } from './lib/match-workflow.js';
 import { mountCloud189Verification, mountRecovery } from './lib/cloud189-verification.js';
 import { createCloud189Queue } from './lib/cloud189-queue.js';
@@ -581,13 +582,14 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () =>
   if (process.listenerCount(signal) === 0) process.exit(0);
 });
 function consoleOutputs() {
+  const pending = uploadQueue.pendingByFilename();
   const files = listOutputLibrary(downloadsDir, { aliases: mediaJobs.outputAliases(), limit: null, inProgress: getInProgressOutputFilenames(),
     isBusy: filename => uploadQueue.isBusy(filename) || cloud189Queue.isBusy(filename) || outputRenames.isBusy(filename) })
     .map(file => ({ ...file, renamePending: outputRenames.isBusy(file.relativePath),
       busyReason: outputExportBusy(file.relativePath) ? 'export' : outputRenames.isBusy(file.relativePath) ? 'rename'
-        : uploadQueue.isBusy(file.relativePath) ? 'upload' : cloud189Queue.busyReason(file.relativePath) }));
+        : pending.has(file.relativePath) ? 'bilibili-verification' : uploadQueue.isBusy(file.relativePath) ? 'upload' : cloud189Queue.busyReason(file.relativePath) }));
   const bilibili = uploadQueue.outputStates(files), cloud189 = cloud189Queue.outputStates(files);
-  return files.map(file => ({ ...file, uploads: { bilibili: bilibili.get(file.id), cloud189: cloud189.get(file.id) } }));
+  return files.map(file => ({ ...file, bilibiliPending: pending.get(file.relativePath), uploads: { bilibili: bilibili.get(file.id), cloud189: cloud189.get(file.id) } }));
 }
 function renameManagedOutput(id, newName) {
   if (exportRecoveryBlocked) throw new Error(exportRecoveryBlocked);
@@ -613,8 +615,9 @@ function outputBusy(file, { allowCloudUncertainty = false } = {}) {
     || (cloudReason !== null && !(allowCloudUncertainty && cloudReason === 'verification'));
 }
 function consoleUploadJobs() {
-  return [...uploadQueue.list({ limit: 50 }).map(job => ({ ...job, provider: 'bilibili' })), ...cloud189Queue.list({ limit: 50 })]
-    .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || ''))).slice(0, 60);
+  const options = { limit: 50, forConsole: true };
+  return uploadHistory([...uploadQueue.list(options).map(job => ({ ...job, provider: 'bilibili' })),
+    ...cloud189Queue.list(options)], 60, { includeActive: true });
 }
 function consoleIntegrations() {
   const settings = readConsoleSettings(), managed = managedUploads.status(), accounts = uploadAccounts.integrationState();
@@ -640,7 +643,7 @@ function consoleCameras() {
 }
 function consoleBootstrap() {
   const dashboard = getDashboardStatus();
-  return { success: true, generatedAt: dashboard.generatedAt, configRevision: configSnapshot().revision, passwordManaged: statusPasswordStore.isManaged(), cameras: consoleCameras(), dvrs: consoleDvrDevices(), outputs: consoleOutputs(), uploads: consoleUploadJobs(),
+  return { success: true, generatedAt: dashboard.generatedAt, configRevision: configSnapshot().revision, passwordManaged: statusPasswordStore.isManaged(), cameras: consoleCameras(), dvrs: consoleDvrDevices(), outputs: consoleOutputs(), uploads: dashboard.uploads,
     tasks: dashboard.tasks, activeTaskCount: dashboard.activeTaskCount, exportActiveTaskCount: dashboard.exportActiveTaskCount, uploadActiveTaskCount: dashboard.uploadActiveTaskCount, settings: readConsoleSettings(), integrations: consoleIntegrations(), preview: { transcode: readPreviewConfig().transcode } };
 }
 const dvrHttpSamplePrivateRoot = path.join(path.dirname(getDataFilePath()), 'dvr-http-sample-private');
