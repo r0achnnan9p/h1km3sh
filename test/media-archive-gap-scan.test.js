@@ -41,6 +41,7 @@ function fixture(t, entries = [
       if (duration instanceof Error) throw duration;
       return { stdout: JSON.stringify({ format: { duration } }) };
     }
+    if (args.includes('null')) return { stdout: '', stderr: '' };
     mediaRuns.push(args);
     fs.writeFileSync(args.at(-1), 'fixture output');
     return { stdout: '' };

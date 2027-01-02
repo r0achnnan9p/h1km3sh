@@ -147,12 +147,12 @@ async function fixture(t) {
   return { root, data, archive, local, gateway, playbackUrl, env, requests, media, owner, start, stop, request, health, login, task, completed };
 }
 
-async function synthesize(f, camera = 'local-court') {
+async function synthesize(f, camera = 'local-court', repeatHeaders = false) {
   const directory = path.join(f.archive, camera);
   fs.mkdirSync(directory, { recursive: true });
   const file = path.join(directory, `${day}_20-00-00-000000.mp4`);
   await runMedia(ffmpegPath, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=10', '-t', '8',
-    '-c:v', 'libx264', '-threads', '1', '-g', '10', '-bf', '0', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', file]);
+    '-c:v', 'libx264', ...(repeatHeaders ? ['-x264-params', 'repeat-headers=1'] : []), '-threads', '1', '-g', '10', '-bf', '0', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', file]);
   f.media.video = fs.readFileSync(file);
   return file;
 }
@@ -173,6 +173,41 @@ async function assertPlayable(f, camera, archivePath = camera) {
 }
 
 const clipBody = (camera, start, end) => ({ source: 'mediamtx', camera, start: `${day} ${start}`, end: `${day} ${end}` });
+
+test('console copy publishes repaired AVC and fails closed without in-band parameters', { timeout: 45_000 }, async t => {
+  const f = await fixture(t);
+  async function stale(repeatHeaders) {
+    const file = await synthesize(f, 'local-court', repeatHeaders);
+    const bytes = fs.readFileSync(file);
+    const box = bytes.indexOf('avcC');
+    assert.ok(box > 0);
+    bytes[box + 16] = 14;
+    fs.writeFileSync(file, bytes);
+  }
+  await stale(true);
+  await f.start();
+  await f.login();
+  async function submit(matchup) {
+    const result = await f.request('/console/api/export', { ...clipBody('local-court', '20:00:01', '20:00:05'), matchup });
+    assert.equal(result.status, 202, JSON.stringify(result.body));
+    assert.notEqual(result.body.reused, true);
+    return f.completed(result.body.taskId);
+  }
+  const repaired = await submit();
+  assert.equal(repaired.status, 'completed', JSON.stringify(repaired));
+  const output = path.join(f.root, 'downloads', repaired.filename);
+  const { stdout, stderr } = await runMedia(ffprobePath, ['-v', 'error', '-count_frames',
+    '-show_entries', 'stream=nb_read_frames', '-of', 'json', output]);
+  assert.equal(stderr, '');
+  assert.equal(Number(JSON.parse(stdout).streams[0].nb_read_frames), 40);
+  const retry = await submit('retry');
+  assert.equal(retry.status, 'completed');
+  assert.notEqual(retry.filename, repaired.filename);
+  assert.notEqual(fs.statSync(path.join(f.root, 'downloads', retry.filename)).ino, fs.statSync(output).ino);
+  await stale(false);
+  assert.equal((await submit('unrecoverable')).status, 'error');
+  assert.ok(fs.existsSync(output));
+});
 
 test('automatic local channel needs no mapping or DVR: playback, console export, gaps, and restart recovery', { timeout: 90_000 }, async t => {
   const f = await fixture(t);
