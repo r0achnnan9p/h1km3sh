@@ -126,3 +126,60 @@ test('真实跨分片 copy：保留原始 H264 包与 AAC，边界误差限于�
   assert.ok(copied.length >= 50);
   assert.ok(copied.every(hash => original.has(hash)), '输出视频包必须逐字节来自原录像，不得转码');
 });
+
+test('copy repairs stale avcC only when needed, retaining every packet and timestamp', async () => {
+  const directory = path.join(root, 'stale');
+  fs.mkdirSync(directory);
+  const input = path.join(directory, '2026-09-24_20-00-00.mp4');
+  const calls = [];
+  const archive = createMediaArchive({ root, run: (binary, args, options) => {
+    calls.push(args);
+    return runMedia(binary, args, options);
+  } });
+  const cut = name => archive.cutClip({ archivePath: 'stale' }, '2026-09-24 20:00:01',
+    '2026-09-24 20:00:04', { mode: 'copy', outputFile: path.join(root, name) });
+  const packets = async file => {
+    const { stdout, stderr } = await runMedia(ffprobePath, ['-v', 'error', '-show_packets',
+      '-show_data_hash', 'sha256', '-show_entries', 'packet=stream_index,pts,dts,duration,flags,data_hash',
+      '-of', 'json', file]);
+    assert.equal(stderr, '');
+    return JSON.parse(stdout).packets;
+  };
+  const generate = repeat => runMedia(ffmpegPath, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=320x180:r=10',
+    '-f', 'lavfi', '-i', 'sine=sample_rate=48000', '-t', '5', '-c:v', 'libx264', '-g', '20', '-bf', '2',
+    '-x264-params', 'repeat-headers=' + repeat, '-c:a', 'aac', '-movflags', 'frag_keyframe+empty_moov+default_base_moof', input]);
+  function damage() {
+    const bytes = fs.readFileSync(input);
+    const box = bytes.indexOf('avcC');
+    assert.ok(box > 0);
+    assert.equal(bytes[box + 12] & 31, 7);
+    bytes[box + 5] = 66; // stale Baseline profile on a High bitstream
+    const pps = box + 12 + bytes.readUInt16BE(box + 10) + 3;
+    assert.equal(bytes[pps] & 31, 8);
+    bytes[pps + 1] = 0x9f; // Exp-Golomb PPS id 0 references absent SPS id 6
+    fs.writeFileSync(input, bytes);
+    return bytes;
+  }
+  await generate(1);
+  function config(file) {
+    const bytes = fs.readFileSync(file);
+    const start = bytes.indexOf('avcC') - 4;
+    assert.ok(start > 0);
+    return bytes.subarray(start, start + bytes.readUInt32BE(start));
+  }
+  const normal = await cut('normal.mp4');
+  const expected = await packets(normal);
+  assert.ok(expected.some(p => p.stream_index === 1));
+  assert.ok(expected.some(p => p.stream_index === 0 && p.pts !== p.dts));
+  assert.ok(!calls.some(args => args.includes('h264_mp4toannexb')));
+  const original = damage();
+  const repaired = await cut('repaired.mp4');
+  assert.ok(calls.some(args => args.includes('h264_mp4toannexb')));
+  assert.deepEqual(config(repaired), config(normal));
+  assert.deepEqual(await packets(repaired), expected);
+  assert.deepEqual(fs.readFileSync(input), original);
+
+  await generate(0);
+  damage();
+  await assert.rejects(cut('unrecoverable.mp4'));
+});
